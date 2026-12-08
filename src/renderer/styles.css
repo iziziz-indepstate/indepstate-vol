@@ -1456,6 +1456,16 @@ select option {
   grid-column: span 1;
 }
 
+.multi-skew-date-bound {
+  display: grid;
+  grid-column: span 2;
+  gap: 2px;
+}
+
+.straddle-controls .multi-skew-date-bound label {
+  grid-column: auto;
+}
+
 .straddle-controls input,
 .straddle-controls select {
   min-width: 0;

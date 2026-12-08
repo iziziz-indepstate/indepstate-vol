@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { mkdtemp, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildMultiExpirySeries, calculateMultiExpiryPoints, mergeSkewPoints, normalizeSkewExpirations, skewIdentity, migrateMultiExpirySkewConfig, normalizeRthStartOffset } from '../src/shared/multi-expiry-skew.mjs';
-import { createSkewHistorySession } from '../src/renderer/skew-history.js';
+import { buildMultiExpirySeries, createMultiExpirySeries, calculateMultiExpiryPoints, mergeSkewPoints, normalizeSkewExpirations, skewIdentity, skewDisplayRange, skewLocalDate, migrateMultiExpirySkewConfig, normalizeRthStartOffset } from '../src/shared/multi-expiry-skew.mjs';
+import { createSkewHistorySession, skewHistorySession } from '../src/renderer/skew-history.js';
 import { multiExpirySkewWidget, multiExpiryVisibilityOptions } from '../src/renderer/widgets/multi-expiry-skew-widget.js';
 import { getWidgetDefinition } from '../src/renderer/widgets/index.js';
 import { trimSnapshotForWidgets } from '../src/shared/snapshot-trim.mjs';
@@ -33,6 +34,8 @@ test('registered widget is routed to TradingView and starts without expirations'
   assert.equal(multiExpirySkewWidget.providerKey, 'tradingview');
   assert.deepEqual(multiExpirySkewWidget.defaultConfig.expirations, []);
   assert.equal(multiExpirySkewWidget.defaultConfig.targetDelta, 0.25);
+  assert.equal(multiExpirySkewWidget.defaultConfig.startDate, 'today');
+  assert.equal(multiExpirySkewWidget.defaultConfig.endDate, 'today');
   assert.deepEqual(normalizeSkewExpirations(['2026-10-30', '20261030', 'today', '', '20260230']), ['20261030']);
 });
 
@@ -219,7 +222,7 @@ test('RTH display filtering retains all recorded and archived points', async (t)
     const key = skewIdentity(source, expiration, config.targetDelta);
     const archived = (await store.loadSkewHistory(directory, { identity: key })).documents.flatMap((d) => d.points);
     assert.deepEqual(archived.map((p) => p.timestamp), observations.map((s) => new Date(s.time).toISOString()));
-    assert.deepEqual(session.points(key), archived);
+    assert.deepEqual(session.pending(key), []);
     const lines = [{ expiration, points: archived }];
     assert.equal(buildMultiExpirySeries(lines, { rthOnly: true }).x.length, 1);
     assert.equal(buildMultiExpirySeries(lines, { rthOnly: false }).x.length, 3);
@@ -288,6 +291,7 @@ test('expiration section keeps its state across renders and restored config with
   details.toggle();
   assert.equal(changes, 1);
   const detached = details;
+  multiExpirySkewWidget.destroy(container);
   await render();
   assert.equal(details.open, false);
   detached.open = true;
@@ -386,6 +390,11 @@ test('AM/PM cuts match chart time across timezones and archive boundaries cover 
       }));
       const lines = [{ expiration: '20261030', points }];
       const config = { startDate: '2026-10-28', endDate: '2026-10-28' };
+      const today = { startDate: 'today', endDate: 'today', endTime: '16:30' };
+      assert.deepEqual(skewDisplayRange(today, new Date('2026-10-28T00:01:00')),
+        skewDisplayRange({ ...config, endTime: '16:30' }));
+      assert.deepEqual(skewDisplayRange({ ...today, rthOnly: true }, new Date('2026-10-29T00:01:00')),
+        skewDisplayRange({ startDate: '2026-10-29', endDate: '2026-10-29' }));
       assert.equal(buildMultiExpirySeries(lines, { ...config, startTime: '04:30' }).x.length, 3);
       const cut = buildMultiExpirySeries(lines, { ...config, startTime: '16:30' });
       assert.equal(cut.x.length, 2);
@@ -437,19 +446,22 @@ test('session records without a renderer, deduplicates widgets, retries writes a
   await session.capture(source, [widget, { ...widget, id: 'w2' }], [snapshot()]);
   assert.equal(calls, 2); // one write per expiration, independent of widget count
   assert.match(session.error(identity), /disk unavailable/);
+  assert.equal(session.pending(identity).length, 1);
   fail = false;
   await session.capture(source, [widget], []); // datasource history has been reset
   assert.equal(session.error(identity), '');
   assert.equal((await store.loadSkewHistory(directory, { identity })).documents[0].points.length, 1);
+  assert.deepEqual(session.pending(identity), []);
   const restored = createSkewHistorySession(() => bridge);
-  assert.equal(restored.points(identity).length, 0);
+  assert.deepEqual(restored.pending(identity), []);
   const archived = (await store.loadSkewHistory(directory, { identity })).documents.flatMap((d) => d.points);
-  assert.equal(mergeSkewPoints(archived, restored.points(identity)).length, 1);
+  assert.equal(mergeSkewPoints(archived, restored.pending(identity)).length, 1);
   await session.capture(source, [widget], [snapshot()]);
   assert.equal(calls, 4);
   await session.capture(source, [{ ...widget, config: { ...config, targetDelta: 0.1 } }], [snapshot()]);
-  assert.equal(session.points({ ...identity, targetDelta: 0.1 }).length, 1);
-  assert.ok(Math.abs(session.points(identity)[0].skew - 0.04) < 1e-9);
+  const alternate = await store.loadSkewHistory(directory, { identity: { ...identity, targetDelta: 0.1 } });
+  assert.equal(alternate.documents[0].points.length, 1);
+  assert.ok(Math.abs(archived[0].skew - 0.04) < 1e-9);
 });
 
 test('new points arriving during a write are flushed and invalid timestamps are rejected', async (t) => {
@@ -468,6 +480,178 @@ test('new points arriving during a write are flushed and invalid timestamps are 
   await Promise.all([first, second]);
   assert.equal((await store.loadSkewHistory(directory, { identity })).documents[0].points.length, 2);
   await assert.rejects(store.saveSkewHistory(directory, { identity, points: [point('invalid')] }), /Invalid skew history point/);
+});
+
+test('a range load skips unrelated and out-of-range daily files before reading', async (t) => {
+  const directory = await temporary(t);
+  const other = { ...identity, symbol: 'SPX' };
+  await store.saveSkewHistory(directory, { identity, points: [
+    point('2026-10-26T15:00:00Z'), point('2026-10-27T15:00:00Z')
+  ] });
+  await store.saveSkewHistory(directory, { identity: other, points: [point('2026-10-28T15:00:00Z')] });
+  assert.equal((await store.loadSkewHistory(directory, { identity })).documents.length, 2);
+  for (const filename of await readdir(directory)) {
+    if (!filename.startsWith('skew_20261026_')) await writeFile(path.join(directory, filename), '{');
+  }
+  const narrow = await store.loadSkewHistory(directory, { identity, startDate: '2026-10-26', endDate: '2026-10-26' });
+  assert.equal(narrow.documents.length, 1);
+  assert.deepEqual(narrow.warnings, []);
+  const full = await store.loadSkewHistory(directory, { identity });
+  assert.equal(full.documents.length, 1);
+  assert.equal(full.warnings.length, 1);
+});
+
+test('daily cache reuses written documents and evicts by size', async (t) => {
+  const directory = await temporary(t);
+  const first = '2026-10-26', second = '2026-10-27';
+  const warning = 'x'.repeat(9 * 1024 * 1024);
+  const save = (date) => store.saveSkewHistory(directory, { identity, points: [{ ...point(`${date}T15:00:00Z`), warning }] });
+  const load = (date) => store.loadSkewHistory(directory, { identity, startDate: date, endDate: date });
+  await save(first);
+  await save(second);
+  const reads = t.mock.method(fs, 'readFile');
+  assert.equal((await load(second)).documents.length, 1);
+  assert.equal(reads.mock.callCount(), 0);
+  assert.equal((await load(first)).documents.length, 1);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal((await load(second)).documents.length, 1);
+  assert.equal(reads.mock.callCount(), 2);
+});
+
+test('incremental series match a fresh build after appends, a backfill and a correction', () => {
+  const first = '20261030', second = '20261106';
+  const config = { side: 'both', smoothing: 'ma5', rthOnly: true };
+  const sample = (minute, value) => ({ ...point(`2026-10-26T15:${String(minute).padStart(2, '0')}:00Z`, value),
+    putWing: value, callWing: value == null ? null : value * 2, atmIV: value == null ? null : 0.2 });
+  const lines = [
+    { expiration: first, points: Array.from({ length: 10 }, (_, i) => sample(i, i === 6 ? null : i / 100)) },
+    { expiration: second, points: [sample(0, 0.1), sample(5, 0.3)] }
+  ];
+  const state = createMultiExpirySeries([first, second], config);
+  state.update(lines);
+  const updates = [
+    { expiration: first, points: [sample(11, 0.11)] },
+    { expiration: second, points: [sample(10, 0.5)] }
+  ];
+  state.update(updates);
+  const corrections = [
+    { expiration: first, points: [sample(7, 0.4)] },
+    { expiration: second, points: [sample(6, null), sample(10, 0.6)] }
+  ];
+  state.update(corrections);
+  const expected = buildMultiExpirySeries(lines.map((line, i) => ({
+    ...line, points: line.points.concat(updates[i].points, corrections[i].points)
+  })), config);
+  assert.deepEqual(state.series, expected);
+  assert.deepEqual(state.counts, expected.lines.map((line) => line.data.filter(Number.isFinite).length));
+  assert.equal(state.missingAtm, 2);
+});
+
+test('a live widget updates its existing series and reloads the archive only when the range changes', async (t) => {
+  const directory = await temporary(t);
+  const liveSource = { ...source, id: 'live-widget' };
+  const instance = { ...widget, config: { expirations: ['20261030'], side: 'spread', startDate: '', endDate: '' } };
+  const key = skewIdentity(liveSource, '20261030', 0.25);
+  const loadRequests = [];
+  let published;
+  let mounts = 0;
+  const status = { textContent: '' };
+  const container = {
+    set innerHTML(_html) { mounts++; },
+    querySelectorAll: () => [],
+    querySelector: () => ({ ...status, addEventListener() {} })
+  };
+  const previousWindow = globalThis.window;
+  globalThis.window = { appBridge: {
+    saveSkewHistory: (payload) => store.saveSkewHistory(directory, payload),
+    loadSkewHistory: (params) => {
+      loadRequests.push(params);
+      return store.loadSkewHistory(directory, params);
+    }
+  } };
+  t.after(() => {
+    multiExpirySkewWidget.destroy(container);
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  });
+  await store.saveSkewHistory(directory, { identity: key, points: [point(undefined, null)] });
+  const render = (history = []) => multiExpirySkewWidget.render({ container, widget: instance, source: liveSource, history,
+    widgetData: { publish: (data) => { published = data; } } });
+  await render();
+  const initialSeries = published.series;
+  assert.equal(initialSeries.x.length, 1);
+  await skewHistorySession.capture(liveSource, [instance], [{ time: '2026-10-27T15:00:00Z', byExpiry: {} }]);
+  await render([snapshot('2026-10-25T15:00:00Z')]); // The in-memory datasource buffer is not replayed.
+  assert.equal(loadRequests.length, 1);
+  assert.equal(mounts, 1);
+  assert.equal(published.series, initialSeries);
+  assert.equal(published.series.x.length, 2);
+  instance.config = { ...instance.config, startDate: '2026-10-27', endDate: '2026-10-27' };
+  await render();
+  assert.equal(loadRequests.length, 2);
+  assert.equal(mounts, 2);
+  assert.equal(published.series.x.length, 1);
+});
+
+test('date controls persist Today, fixed dates and open bounds independently', async () => {
+  const from = { dataset: { skewDateMode: 'startDate' }, addEventListener(_type, change) { this.change = change; } };
+  const to = { dataset: { skewDateMode: 'endDate' }, addEventListener(_type, change) { this.change = change; } };
+  const container = {
+    innerHTML: '',
+    querySelectorAll: (selector) => selector === '[data-skew-date-mode]' ? [from, to] : [],
+    querySelector: () => ({ addEventListener() {} })
+  };
+  const instance = { config: { startDate: '2026-10-26', endDate: '' } };
+  let saved;
+  const render = () => multiExpirySkewWidget.render({ container, widget: instance, onConfigChange: () => { saved = { ...instance.config }; } });
+  await render();
+  assert.match(container.innerHTML, /aria-label="From date" value="2026-10-26"/);
+  assert.match(container.innerHTML, /value="" selected>No limit/);
+  from.value = 'today';
+  from.change();
+  assert.equal(saved.startDate, 'today');
+  assert.equal(saved.endDate, '');
+  await render();
+  assert.match(container.innerHTML, /value="today" selected>Today/);
+  to.value = 'date';
+  to.change();
+  assert.equal(saved.endDate, skewLocalDate());
+  multiExpirySkewWidget.destroy(container);
+});
+
+test('an open Today view advances its archive request at local midnight', async (t) => {
+  const before = new Date(2026, 9, 26, 23, 59, 59);
+  const after = new Date(2026, 9, 27);
+  const today = { startDate: 'today', endDate: 'today' };
+  t.mock.timers.enable({ apis: ['Date'], now: before });
+  const container = { innerHTML: '', querySelectorAll: () => [], querySelector: () => ({ addEventListener() {} }) };
+  const instance = { ...widget, config: { expirations: ['20261030'] } };
+  const requests = [];
+  let timer;
+  const originalWindow = globalThis.window;
+  globalThis.window = {
+    setTimeout: (callback, delay) => { timer = { callback, delay }; return timer; },
+    clearTimeout: () => {},
+    appBridge: { loadSkewHistory: ({ startDate, endDate }) => {
+      requests.push({ startDate, endDate });
+      return { ok: true, documents: [] };
+    } }
+  };
+  t.after(() => {
+    multiExpirySkewWidget.destroy(container);
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  });
+  let refreshed;
+  const render = () => multiExpirySkewWidget.render({ container, widget: instance, source,
+    onConfigChange: (options) => { assert.deepEqual(options, { persist: false }); refreshed = render(); } });
+  await render();
+  assert.deepEqual(requests, [skewDisplayRange(today, before).archive]);
+  assert.equal(timer.delay, 1000);
+  t.mock.timers.setTime(after.getTime());
+  timer.callback();
+  await refreshed;
+  assert.deepEqual(requests, [skewDisplayRange(today, before).archive, skewDisplayRange(today, after).archive]);
 });
 
 test('archive uses New York date, preserves malformed documents and ignores malformed point metadata', async (t) => {
@@ -599,7 +783,7 @@ test('archive enriches legacy points and partial wing observations cannot erase 
   const session = createSkewHistorySession(() => ({ saveSkewHistory: (payload) => store.saveSkewHistory(directory, payload) }));
   for (const side of ['put', 'call', 'both', 'spread']) await session.capture(source, [{ ...widget, config: { ...config, side } }], [wingSnapshot()]);
   assert.equal((await readdir(directory)).length, 2); // One archive per expiry, shared across sides.
-  assert.ok(Number.isFinite(session.points(identity)[0].callWing));
+  assert.ok(Number.isFinite((await load())[0].callWing));
 });
 
 

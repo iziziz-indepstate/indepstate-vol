@@ -2143,6 +2143,7 @@ async function renderTableWidgetEntry(entry, latest, history) {
   await definition.render({
     container: target,
     source,
+    sourceGeneration: generation,
     isCurrent,
     snapshot: latest,
     history,
@@ -2161,8 +2162,8 @@ async function renderTableWidgetEntry(entry, latest, history) {
     },
     widget,
     eventPort,
-    onConfigChange: ({ refresh = true } = {}) => {
-      persistUiState();
+    onConfigChange: ({ refresh = true, persist = true } = {}) => {
+      if (persist) persistUiState();
       if (!refresh) return;
       refreshSingleTableWidget(widget.id)
         .then(() => {
@@ -2391,6 +2392,10 @@ async function tickTab(tabId) {
         tape: { records: [], count: 0 }, contract: { records: [], count: 0 } };
     }
     if (point?.noop) {
+      if (tab.providerKey === 'tradingview') {
+        await skewHistorySession.retry(tab.id);
+        if (!isCurrent()) return;
+      }
       const updatedAt = formatStatusUpdateTime(point.time);
       const pending = point.stats?.pending || {};
       setTabStatus(tabId, `ok • ${tab.title} • updated=${updatedAt} • no new records • pending tape=${pending.tape ?? 0} contract=${pending.contract ?? 0}`);

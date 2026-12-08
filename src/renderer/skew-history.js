@@ -1,48 +1,111 @@
-import { calculateMultiExpiryPoints, mergeSkewPoints, skewIdentity } from '../shared/multi-expiry-skew.mjs';
+import { calculateMultiExpiryPoints, mergeSkewPoint, normalizeSkewExpirations, skewIdentity } from '../shared/multi-expiry-skew.mjs';
 
-// Independent of datasource history: resets must never clear pending writes or chart points.
+// Pending writes survive resets. A bounded fingerprint cache avoids replaying recent writes.
 export function createSkewHistorySession(getBridge) {
   const entries = new Map();
+  const recent = new Map();
+  const recentLimit = 2048;
   function entryFor(identity) {
     const key = JSON.stringify(identity);
-    if (!entries.has(key)) entries.set(key, { identity, points: [], pending: new Map(), error: '', flight: null });
+    if (!entries.has(key)) entries.set(key, { key, identity, pending: new Map(), listeners: new Set(), error: '', flight: null });
     return entries.get(key);
   }
+
+  function release(entry) {
+    if (!entry.flight && !entry.pending.size && !entry.listeners.size) entries.delete(entry.key);
+  }
+
+  function notify(entry, points) {
+    for (const listener of entry.listeners) listener(points);
+  }
+
   async function flush(entry) {
     if (entry.flight) return entry.flight;
+    if (!entry.pending.size) { release(entry); return; }
     entry.flight = (async () => {
       while (entry.pending.size) {
         const batch = [...entry.pending.entries()];
         try {
           const bridge = getBridge();
           if (!bridge?.saveSkewHistory) throw new Error('Skew history writer is unavailable');
-          const result = await bridge.saveSkewHistory({ identity: entry.identity, points: batch.map(([, p]) => p) });
+          const result = await bridge.saveSkewHistory({ identity: entry.identity, points: batch.map(([, item]) => item.point) });
           if (result?.ok !== true) throw new Error(result?.error || 'Skew history write failed');
-          for (const [key, p] of batch) if (entry.pending.get(key) === p) entry.pending.delete(key);
+          const committed = new Map((result.points || []).map((point) => [Date.parse(point.timestamp), point]));
+          const changes = [];
+          for (const [time, item] of batch) {
+            const key = `${entry.key}:${time}`;
+            recent.delete(key);
+            recent.set(key, item.fingerprint);
+            if (recent.size > recentLimit) recent.delete(recent.keys().next().value);
+            if (entry.pending.get(time) === item) {
+              entry.pending.delete(time);
+              changes.push(committed.get(time) || item.point);
+            } else {
+              changes.push(mergeSkewPoint(committed.get(time) || item.point, entry.pending.get(time).point));
+            }
+          }
           entry.error = '';
-        } catch (err) { entry.error = err.message; break; }
+          notify(entry, changes);
+        } catch (err) {
+          entry.error = err.message;
+          const changes = [];
+          for (const item of entry.pending.values()) {
+            if (item.reported) continue;
+            item.reported = true;
+            changes.push(item.point);
+          }
+          notify(entry, changes);
+          break;
+        }
       }
     })();
-    try { await entry.flight; } finally { entry.flight = null; }
+    try { await entry.flight; } finally { entry.flight = null; release(entry); }
   }
+  function retry(sourceId) {
+    return Promise.all([...entries.values()]
+      .filter((entry) => entry.identity.dataSourceId === sourceId && entry.pending.size)
+      .map(flush));
+  }
+
   function capture(source, widgets, history) {
-    const touched = new Set();
+    const identities = new Map();
     for (const widget of widgets || []) {
       if (widget.type !== 'multi-expiry-skew') continue;
-      for (const line of calculateMultiExpiryPoints(history, widget.config || {})) {
-        const entry = entryFor(skewIdentity(source, line.expiration, widget.config?.targetDelta));
-        const previous = new Map(entry.points.map((p) => [Date.parse(p.timestamp), JSON.stringify(p)]));
-        entry.points = mergeSkewPoints(entry.points, line.points);
-        for (const p of entry.points) if (previous.get(Date.parse(p.timestamp)) !== JSON.stringify(p)) entry.pending.set(Date.parse(p.timestamp), p);
-        touched.add(entry);
+      for (const expiration of normalizeSkewExpirations(widget.config?.expirations)) {
+        const identity = skewIdentity(source, expiration, widget.config?.targetDelta);
+        identities.set(JSON.stringify(identity), identity);
       }
     }
-    for (const entry of entries.values()) {
-      if (entry.identity.dataSourceId === source.id && entry.pending.size) touched.add(entry);
+    for (const identity of identities.values()) {
+      const [line] = calculateMultiExpiryPoints(history, { expirations: [identity.expiration], targetDelta: identity.targetDelta });
+      if (!line.points.length) continue;
+      const entry = entryFor(identity);
+      for (const point of line.points) {
+        const time = Date.parse(point.timestamp);
+        const previous = entry.pending.get(time);
+        const key = `${entry.key}:${time}`;
+        const fingerprint = JSON.stringify(point);
+        if (previous?.fingerprint === fingerprint || (!previous && recent.get(key) === fingerprint)) continue;
+        entry.pending.set(time, { fingerprint, point: mergeSkewPoint(previous?.point, point) });
+      }
+      release(entry);
     }
-    return Promise.all([...touched].map(flush));
+    return retry(source.id);
   }
-  return { capture, points: (identity) => entryFor(identity).points, error: (identity) => entryFor(identity).error };
+
+  function subscribe(identity, listener) {
+    const entry = entryFor(identity);
+    entry.listeners.add(listener);
+    return () => { entry.listeners.delete(listener); release(entry); };
+  }
+
+  return {
+    capture,
+    retry,
+    subscribe,
+    pending: (identity) => [...(entries.get(JSON.stringify(identity))?.pending.values() || [])].map(({ point }) => point),
+    error: (identity) => entries.get(JSON.stringify(identity))?.error || ''
+  };
 }
 
 export const skewHistorySession = createSkewHistorySession(() => globalThis.window?.appBridge);

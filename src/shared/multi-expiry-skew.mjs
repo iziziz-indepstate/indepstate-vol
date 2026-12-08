@@ -88,8 +88,15 @@ export function skewRangeTime(value) {
   return /^(?:[01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value || '') ? (value.length === 5 ? `${value}:00` : value) : '';
 }
 
-export function skewDisplayRange(config = {}) {
+export function skewLocalDate(now = new Date()) {
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+export function skewDisplayRange(config = {}, now = new Date()) {
   const boundary = (date, time, end) => {
+    if (date === 'today') date = skewLocalDate(now);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return end ? Infinity : -Infinity;
     const normalizedTime = skewRangeTime(time);
     if (normalizedTime || !end) return new Date(`${date}T${normalizedTime || '00:00:00'}`).getTime();
@@ -108,35 +115,103 @@ export function skewDisplayRange(config = {}) {
   } };
 }
 
-export function buildMultiExpirySeries(lines, config = {}) {
+export function createMultiExpirySeries(expirations, config = {}, range = skewDisplayRange(config)) {
   const smoothing = normalizeSkewSmoothing(config.smoothing);
   const windowSize = smoothing === 'ma5' ? 5 : smoothing === 'ma15' ? 15 : 1;
-  const { start, end } = skewDisplayRange(config);
+  const { start, end } = range;
   const startOffset = normalizeRthStartOffset(config.rthStartOffsetMinutes);
-  const filtered = lines.map((line) => ({ ...line, points: mergeSkewPoints(line.points).filter((p) => {
-    const timestamp = Date.parse(p.timestamp);
-    if (timestamp < start || timestamp > end) return false;
-    if (config.rthOnly !== true) return true;
-    return isRth(timestamp, startOffset);
-  }) }));
-  const times = [...new Set(filtered.flatMap((l) => l.points.map((p) => Date.parse(p.timestamp))))].sort((a, b) => a - b);
-  const x = times.map((t) => t / 1000);
+  const rthOnly = config.rthOnly === true;
   const side = normalizeSkewSide(config.side);
   const metrics = side === 'both' ? ['put', 'call'] : [side];
-  return { x, lines: filtered.flatMap((line) => metrics.map((metric) => {
-    const byTime = new Map(line.points.map((p) => [Date.parse(p.timestamp) / 1000, p]));
-    // Other expirations' timestamps do not create artificial gaps in this line.
-    const meta = x.map((t) => byTime.get(t) || null);
-    const window = [];
-    const data = meta.map((point) => {
-      if (!point) return undefined;
-      const value = point[metric === 'spread' ? 'skew' : `${metric}Wing`];
-      if (!Number.isFinite(value)) return null;
-      // Only valid observations from this expiration consume the trailing window.
-      window.push(value * 100);
-      if (window.length > windowSize) window.shift();
-      return window.reduce((sum, value) => sum + value, 0) / window.length;
-    });
-    return { id: `${line.expiration}:${metric}`, metric, expiration: line.expiration, meta, data };
-  })) };
+  const series = { x: [], lines: expirations.flatMap((expiration) => metrics.map((metric) => ({
+    id: `${expiration}:${metric}`, metric, expiration, meta: [], data: []
+  }))) };
+  const { x, lines } = series;
+  const windows = lines.map(() => []);
+  const counts = lines.map(() => 0);
+  const primary = lines.filter((line) => line.metric === metrics[0]);
+  const valueOf = (line, point) => point?.[line.metric === 'spread' ? 'skew' : `${line.metric}Wing`];
+  let missingAtm = 0;
+
+  function appendRows(rows) {
+    for (const [time, points] of [...rows].sort(([a], [b]) => a - b)) {
+      x.push(time);
+      lines.forEach((line, i) => {
+        const point = points.get(line.expiration) || null;
+        const value = valueOf(line, point);
+        line.meta.push(point);
+        if (line.metric === metrics[0] && point && !Number.isFinite(point.atmIV)) missingAtm++;
+        if (!Number.isFinite(value)) {
+          // A timestamp from another expiry is distinct from an observed invalid value.
+          line.data.push(point ? null : undefined);
+          return;
+        }
+        const window = windows[i];
+        window.push(value * 100);
+        if (window.length > windowSize) window.shift();
+        line.data.push(window.reduce((sum, sample) => sum + sample, 0) / window.length);
+        counts[i]++;
+      });
+    }
+  }
+
+  function update(updates) {
+    const rows = new Map();
+    let earliest = Infinity;
+    for (const { expiration, points } of updates) {
+      for (const point of points) {
+        const timestamp = Date.parse(point?.timestamp);
+        if (!Number.isFinite(timestamp) || timestamp < start || timestamp > end
+          || (rthOnly && !isRth(timestamp, startOffset))) continue;
+        const time = timestamp / 1000;
+        if (!rows.has(time)) rows.set(time, new Map());
+        const row = rows.get(time);
+        row.set(expiration, mergeSkewPoint(row.get(expiration), point));
+        earliest = Math.min(earliest, time);
+      }
+    }
+    if (!rows.size) return false;
+    if (earliest <= x.at(-1)) {
+      // Rebuild only the suffix affected by late observations or corrections.
+      let first = 0, end = x.length;
+      while (first < end) {
+        const mid = Math.floor((first + end) / 2);
+        if (x[mid] < earliest) first = mid + 1;
+        else end = mid;
+      }
+      for (let j = first; j < x.length; j++) {
+        if (!rows.has(x[j])) rows.set(x[j], new Map());
+        const row = rows.get(x[j]);
+        for (const line of primary) {
+          const previous = line.meta[j];
+          if (!previous) continue;
+          if (!Number.isFinite(previous.atmIV)) missingAtm--;
+          const incoming = row.get(line.expiration);
+          row.set(line.expiration, incoming ? mergeSkewPoint(previous, incoming) : previous);
+        }
+      }
+      lines.forEach((line, i) => {
+        for (let j = first; j < x.length; j++) if (Number.isFinite(line.data[j])) counts[i]--;
+        line.meta.length = first;
+        line.data.length = first;
+        const window = [];
+        for (let j = first - 1; j >= 0 && window.length < windowSize - 1; j--) {
+          const value = valueOf(line, line.meta[j]);
+          if (Number.isFinite(value)) window.push(value * 100);
+        }
+        windows[i] = window.reverse();
+      });
+      x.length = first;
+    }
+    appendRows(rows);
+    return true;
+  }
+
+  return { series, update, counts, get missingAtm() { return missingAtm; } };
+}
+
+export function buildMultiExpirySeries(lines, config = {}) {
+  const result = createMultiExpirySeries(lines.map((line) => line.expiration), config);
+  result.update(lines);
+  return result.series;
 }
