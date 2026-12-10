@@ -30,6 +30,25 @@ const FLOW_DISPLAY_WINDOW_MINUTES = Object.freeze({
   [FLOW_DISPLAY_MODES.MA_15M]: 15
 });
 
+const executionDayFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+
+function isZeroDte(record) {
+  let date = record.executionDate;
+  if (!date && Number.isFinite(record.flowDelta?.ms)) date = record.flowDelta.date;
+  if (!date) {
+    for (const raw of [record.executed_at, record.timestamp]) {
+      if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(raw || '')) continue;
+      const ms = Date.parse(raw);
+      if (!Number.isFinite(ms)) continue;
+      date = executionDayFormat.format(ms);
+      break;
+    }
+  }
+  return Boolean(date && date === record.expiration);
+}
+
 function toNumber(value) {
   const normalized = typeof value === 'string' ? value.trim().replace(/[$,%\s]/g, '') : value;
   if (normalized == null || normalized === '') return null;
@@ -124,47 +143,52 @@ function windowTotals(points, pointIdx, windowMinutes) {
   return totals;
 }
 
-function calculateFlowPoints(history, config = {}) {
+function calculateFlowPoints(history, config = {}, scope = 'all') {
   const strikeWindow = parseOptionFlowStrikeWindow(config.strikeWindow ?? config.strikeRange) ?? 3;
   const labels = [];
-  const totals = emptySeriesValues();
-  const meta = [];
+  const groups = (scope === 'compare' ? ['0dte', 'all'] : [scope])
+    .map((key) => ({ key, totals: emptySeriesValues(), meta: [] }));
 
   for (const snapshot of Array.isArray(history) ? history : []) {
     if (snapshot?.provider !== 'tape-contract' || snapshot?.gammaClock) continue;
     const records = tapeRecords(snapshot);
     const px = snapshotPx(snapshot, records);
     const allowedStrikes = strikesAroundAtm(records, px, strikeWindow);
-    const increments = Object.fromEntries(SERIES.map((series) => [series.key, 0]));
-    let matchedRecords = 0;
+    const snapshotGroups = groups.map((group) => ({ group, increments: emptySeriesValues(), matchedRecords: 0 }));
 
     for (const record of records) {
       if (config.excludeFlaggedTrades === true && String(record?.condition_flag ?? '').trim()) continue;
       const bucket = recordBucket(record, allowedStrikes);
       if (!bucket) continue;
       const size = toNumber(record.size_contracts);
-      increments[bucket] += size;
-      matchedRecords += 1;
+      for (const entry of snapshotGroups) {
+        if (entry.group.key === '0dte' && !isZeroDte(record)) continue;
+        entry.increments[bucket] += size;
+        entry.matchedRecords += 1;
+      }
     }
 
-    for (const series of SERIES) totals[series.key] += increments[series.key];
     labels.push(labelForTime(snapshot.time));
-    meta.push({
+    const context = {
       timestamp: snapshot.time,
       timeMs: timeMs(snapshot.time),
       px,
       strikeWindow,
       atmSource: snapshot.atmSource || null,
       allowedStrikes: Array.from(allowedStrikes),
-      records: records.length,
-      matchedRecords,
-      increments: { ...increments },
-      totals: { ...totals },
-      balances: balancesFromTotals(totals)
-    });
+      records: records.length
+    };
+    for (const { group, increments, matchedRecords } of snapshotGroups) {
+      for (const series of SERIES) group.totals[series.key] += increments[series.key];
+      group.meta.push({
+        ...context, matchedRecords, increments,
+        totals: { ...group.totals },
+        balances: balancesFromTotals(group.totals)
+      });
+    }
   }
 
-  return { labels, meta, strikeWindow };
+  return { labels, groups, strikeWindow };
 }
 
 function applyFlowDisplayMode(meta, config = {}) {
@@ -202,35 +226,37 @@ function applyFlowDisplayMode(meta, config = {}) {
 }
 
 export function buildOptionFlowTickSeries(history, config = {}) {
-  const { labels, meta: rawMeta, strikeWindow } = calculateFlowPoints(history, config);
-  const meta = applyFlowDisplayMode(rawMeta, config);
-  const values = Object.fromEntries(SERIES.map((series) => [series.key, []]));
-
-  for (const point of meta) {
-    for (const series of SERIES) values[series.key].push(point.displayTotals[series.key]);
-  }
+  const scope = config.flowDeltaScope === '0dte' || config.flowDeltaScope === 'compare' ? config.flowDeltaScope : 'all';
+  const compare = scope === 'compare';
+  const { labels, groups, strikeWindow } = calculateFlowPoints(history, config, scope);
+  const displayed = groups.map(({ key, meta }) => ({ key, meta: applyFlowDisplayMode(meta, config) }));
 
   return {
     labels,
-    datasets: SERIES.map((series) => ({
-      seriesKey: series.key,
-      label: series.label,
-      data: values[series.key],
-      borderColor: series.color,
-      pointMeta: meta
+    datasets: displayed.flatMap(({ key, meta }) => SERIES.map((series) => {
+      const overlay = compare && key === 'all';
+      return {
+        seriesKey: compare ? `${key}-${series.key}` : series.key,
+        ...(compare ? { bucketKey: series.key } : {}),
+        label: compare ? `${overlay ? 'All' : '0DTE'} · ${series.label}` : series.label,
+        data: meta.map((point) => point.displayTotals[series.key]),
+        borderColor: overlay ? `${series.color}99` : series.color,
+        ...(overlay ? { borderDash: [4, 4], drawOrder: -1 } : {}),
+        pointMeta: meta
+      };
     })),
     summary: {
       strikeWindow,
       flowDisplayMode: normalizeFlowDisplayMode(config.flowDisplayMode),
       flowWindowMinutes: FLOW_DISPLAY_WINDOW_MINUTES[normalizeFlowDisplayMode(config.flowDisplayMode)] || null,
-      totals: meta.at(-1)?.displayTotals || emptySeriesValues()
+      totals: displayed[0].meta.at(-1)?.displayTotals || emptySeriesValues()
     }
   };
 }
 
 export function buildOptionFlowBalancedTickSeries(history, config = {}) {
-  const { labels, meta: rawMeta, strikeWindow } = calculateFlowPoints(history, config);
-  const meta = applyFlowDisplayMode(rawMeta, config);
+  const { labels, groups, strikeWindow } = calculateFlowPoints(history, config);
+  const meta = applyFlowDisplayMode(groups[0].meta, config);
   const values = Object.fromEntries(BALANCED_SERIES.map((series) => [series.key, []]));
 
   for (const point of meta) {

@@ -26,6 +26,7 @@ import { multiExpirySkewWidget } from './multi-expiry-skew-widget.js';
 import { skewOverviewWidget } from './skew-overview-widget.js';
 import { ivDynamicsWidget } from './iv-dynamics-widget.js';
 import { optionFlowBalancedTickWidget, optionFlowTickWidget } from './option-flow-tick-widget.js';
+import { flowDeltaWidget } from './flow-delta-widget.js';
 import { gammaFlowWidget, gammaImbalanceWidget } from './gamma-flow-widget.js';
 import { theBlockWidgets } from './theblock-widgets.js';
 import { appPluginWidgets } from '../../plugins/index.js';
@@ -46,6 +47,7 @@ export const widgetDefinitions = [
   ivDynamicsWidget,
   optionFlowTickWidget,
   optionFlowBalancedTickWidget,
+  flowDeltaWidget,
   gammaFlowWidget,
   gammaImbalanceWidget,
   atmSkewWidget,

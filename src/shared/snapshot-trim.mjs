@@ -475,6 +475,8 @@ function compactTapeContractSnapshot(snapshot) {
     aggressor_buy_sell: record?.aggressor_buy_sell ?? '',
     trade_id_sequence: record?.trade_id_sequence ?? '',
     delta: record?.delta ?? null,
+    ...(record?.flowDelta ? { flowDelta: record.flowDelta } : {}),
+    ...(record?.executionDate ? { executionDate: record.executionDate } : {}),
     gamma: record?.gamma ?? null,
     gamma_unit: record?.gamma_unit ?? 'per_point',
     executed_at: record?.executed_at ?? '',

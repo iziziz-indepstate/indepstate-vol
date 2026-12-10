@@ -51,7 +51,7 @@ function pointTooltip(context) {
   const meta = context?.dataset?.pointMeta?.[context.dataIndex] || {};
   const label = context?.dataset?.label || 'Series';
   const value = context?.parsed?.y;
-  const key = context?.dataset?.seriesKey;
+  const key = context?.dataset?.bucketKey ?? context?.dataset?.seriesKey;
   const increment = meta.increments?.[key];
   return [
     `${label}: ${fmt(value)}`,
@@ -113,6 +113,7 @@ export const optionFlowTickWidget = {
     showUnderlying: false,
     strikeWindow: 3,
     flowDisplayMode: 'cumulative',
+    flowDeltaScope: 'all',
     displayPointOffset: '',
     displayPointLimit: ''
   },
@@ -121,6 +122,7 @@ export const optionFlowTickWidget = {
     showUnderlying: true,
     strikeWindow: true,
     flowDisplayMode: true,
+    flowDeltaScope: true,
     displayPointOffset: true,
     displayPointLimit: true
   },

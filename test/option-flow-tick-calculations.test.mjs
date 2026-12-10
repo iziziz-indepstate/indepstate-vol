@@ -10,6 +10,46 @@ import {
 } from '../src/renderer/widgets/option-flow-tick-widget.js';
 import { createWidgetCard } from '../src/renderer/widgets/widget-renderers.js';
 import { trimSnapshotForWidgets } from '../src/shared/snapshot-trim.mjs';
+import { createTapeContractStore, SCHEMA } from '../src/plugins/tape-contract-datasource/receiver.cjs';
+
+test('TICK compares 0DTE and All in each display mode while retaining one underlying overlay', () => {
+  const now = () => new Date('2026-07-08T01:00:00Z');
+  const receiver = createTapeContractStore({ now, localZone: 'America/New_York' });
+  const tape = [
+    record('CALL', 'BUY', 2, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:01:00Z', expiration: '2026-07-07' }),
+    record('CALL', 'BUY', 5, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:02:00Z', expiration: '2026-07-08' }),
+    record('CALL', 'BUY', 11, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:03:00Z', expiration: '2026-07-07', condition_flag: 'SPREAD' })
+  ];
+  receiver.ingestEnvelope({ schema: SCHEMA, kind: 'tape', sentAt: now().toISOString(), records: tape });
+  const compact = trimSnapshotForWidgets(receiver.drainSnapshot(), { widgets: [] });
+  assert.equal(compact.tape.records[0].executionDate, '2026-07-07');
+  assert.equal(compact.tape.records[0].flowDelta, undefined);
+  const history = [
+    snapshot('2026-07-08T00:03:00Z', [record('CALL', 'BUY', 3, 100, { executionDate: '2026-07-07', expiration: '2026-07-07' })]),
+    { ...compact, px: 100 }
+  ];
+  for (const [flowDisplayMode, zeroDte, all] of [
+    ['cumulative', [3, 5], [3, 10]],
+    ['linear', [3, 2], [3, 7]],
+    ['ma-1m', [3, 2], [3, 7]]
+  ]) {
+    const config = { strikeWindow: 'ALL', excludeFlaggedTrades: true, flowDisplayMode, flowDeltaScope: 'compare', showUnderlying: true };
+    const chart = optionFlowTickWidget.buildTimeSeries(history, { config });
+    const zeroLine = chart.datasets.find((d) => d.seriesKey === '0dte-boughtCalls');
+    const allLine = chart.datasets.find((d) => d.seriesKey === 'all-boughtCalls');
+    assert.deepEqual(zeroLine.data, zeroDte);
+    assert.deepEqual(allLine.data, all);
+    assert.equal(zeroLine.borderDash, undefined);
+    assert.deepEqual(allLine.borderDash, [4, 4]);
+    assert.equal(allLine.borderColor, '#22c55e99');
+    assert.equal(allLine.drawOrder, -1);
+    assert.equal(chart.datasets.filter((d) => d.seriesKey === 'underlying').length, 1);
+    assert.ok(allLine.tooltipFormatter({ dataset: allLine, dataIndex: 1 }).includes('Increment: 7'));
+    assert.deepEqual(buildOptionFlowTickSeries(history, { ...config, flowDeltaScope: '0dte' }).datasets[0].data, zeroDte);
+    assert.deepEqual(buildOptionFlowTickSeries(history, { ...config, flowDeltaScope: 'all' }).datasets[0].data, all);
+    assert.deepEqual(buildOptionFlowBalancedTickSeries(history, config).datasets[0].data, all);
+  }
+});
 
 test('flag filtering recalculates both TICK widgets across display modes and preserves market context', () => {
   const rows = [undefined, null, '', '   ', 'SPREAD', 0, false].map((condition_flag, i) =>

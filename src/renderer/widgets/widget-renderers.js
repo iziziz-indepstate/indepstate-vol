@@ -7,6 +7,13 @@ import { flowTimeSplits, localFlowTime } from './option-flow-chart.js';
 let chartJsLoadPromise = null;
 let uPlotLoadPromise = null;
 const POINT_CLICK_EVENT = 'chart.pointClick';
+const flowDeltaAxisSize = 60;
+const flowDeltaAxisFormat = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1
+});
+const flowDeltaAxisTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit'
+});
 
 export function chartRuntimeForDefinition(definition) {
   return definition?.chartRuntime || 'chartjs';
@@ -42,6 +49,7 @@ export function createWidgetCard(widget, definition, options = {}) {
   card.className = 'widget-card';
   if (definition?.heightUnits === 2) card.dataset.heightUnits = '2';
   if (definition?.gammaFlow) card.classList.add('widget-card-gamma');
+  if (definition?.controls?.flowDeltaScope) card.classList.add('widget-card-flow-expiration');
   if (widget.collapsed) card.classList.add('widget-card-collapsed');
   if (definition?.mode === 'table' && definition?.wide !== false) card.classList.add('widget-card-wide');
   if (Number.isInteger(definition?.gridSpan) && definition.gridSpan > 1) {
@@ -78,6 +86,19 @@ export function createWidgetCard(widget, definition, options = {}) {
   const controls = Object.keys(controlsConfig).length || extensionControls
     ? `<div class="widget-controls widget-controls-inline">
         ${controlsConfig.gammaFlow ? gammaFlowControls(widget, controlsConfig.gammaAnalysis) : ''}
+        ${controlsConfig.flowDeltaScope ? `<label class="widget-control">Expiration
+          <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
+            <option value="all" ${!['0dte', 'compare'].includes(widget?.config?.flowDeltaScope) ? 'selected' : ''}>All</option>
+            <option value="0dte" ${widget?.config?.flowDeltaScope === '0dte' ? 'selected' : ''}>0DTE</option>
+            <option value="compare" ${widget?.config?.flowDeltaScope === 'compare' ? 'selected' : ''}>0DTE + All</option>
+          </select>
+        </label>` : ''}
+        ${controlsConfig.flowDeltaView ? `<label class="widget-control">View
+          <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW}">
+            <option value="total" ${widget?.config?.flowDeltaView !== 'split' ? 'selected' : ''}>Total</option>
+            <option value="split" ${widget?.config?.flowDeltaView === 'split' ? 'selected' : ''}>Put / Call</option>
+          </select>
+        </label>` : ''}
         ${controlsConfig.excludeFlaggedTrades ? `<label class="widget-control widget-control-checkbox" title="Exclude trades with a non-empty condition_flag">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES}" ${(widget?.config?.excludeFlaggedTrades ?? definition?.defaultConfig?.excludeFlaggedTrades) === true ? 'checked' : ''} />
           <span>Exclude flagged trades</span>
@@ -396,8 +417,10 @@ export class UPlotWidgetChart {
     this._plotHost = document.createElement('div');
     this._plotHost.className = 'widget-uplot-host';
     this._summary = document.createElement('div');
-    this._summary.className = 'widget-gamma-summary';
-    this._summary.style.cssText = 'white-space:pre-wrap;font-size:11px;line-height:1.5;padding:4px 8px;max-height:160px;overflow:auto;flex-shrink:0';
+    this._summary.className = this.definition.flowDelta ? 'widget-flow-delta-summary' : 'widget-gamma-summary';
+    if (!this.definition.flowDelta) {
+      this._summary.style.cssText = 'white-space:pre-wrap;font-size:11px;line-height:1.5;padding:4px 8px;max-height:160px;overflow:auto;flex-shrink:0';
+    }
     this._summary.hidden = true;
     this._chartTitle = document.createElement('div');
     this._chartTitle.className = 'widget-chart-subtitle';
@@ -406,6 +429,15 @@ export class UPlotWidgetChart {
     this._tooltip.className = 'widget-uplot-tooltip';
     this._tooltip.hidden = true;
     this.host.replaceChildren(this._chartTitle, this._legend, this._summary, this._plotHost, this._tooltip);
+    if (this.definition.controls?.flowDeltaScope && typeof ResizeObserver !== 'undefined') {
+      this._plotResizeObserver = new ResizeObserver(() => {
+        const { clientWidth: width, clientHeight: height } = this._plotHost;
+        if (this._plot && width > 0 && height > 0 && (width !== this._plot.width || height !== this._plot.height)) {
+          this._plot.setSize({ width, height });
+        }
+      });
+      this._plotResizeObserver.observe(this._plotHost);
+    }
     this._bindEventInterest();
   }
 
@@ -441,8 +473,10 @@ export class UPlotWidgetChart {
   }
 
   _buildOptions(labels, visible) {
-    const height = this.definition.gammaFlow || this.definition.volPoints ? 240 : cssPx(this.host, 240);
-    const width = Math.max(100, Math.round(this.host.clientWidth || this.host.getBoundingClientRect().width || 300));
+    const flowPlot = this.definition.controls?.flowDeltaScope ? this._plotHost : null;
+    const height = this.definition.gammaFlow || this.definition.volPoints ? 240
+      : cssPx(flowPlot ?? this.host, 240);
+    const width = flowPlot?.clientWidth || Math.max(100, Math.round(this.host.clientWidth || this.host.getBoundingClientRect().width || 300));
     const hideXAxisValues = Boolean(this.definition?.hideXAxisValues);
     const hasUnderlying = visible.some(({ dataset }) => dataset.yAxisID === 'underlying');
     return {
@@ -467,8 +501,20 @@ export class UPlotWidgetChart {
         {
           show: !hideXAxisValues,
           ...(this.definition.optionFlow ? {
-            splits: (plot, _axis, min, max) => flowTimeSplits(plot, min, max, this.data.labels.length),
-            values: (_, vals) => vals.map((x) => localFlowTime(this.data.datasets[0]?.pointMeta?.[x]?.timestamp))
+            splits: (plot, _axis, min, max) => {
+              const splits = flowTimeSplits(plot, min, max, this.data.labels.length);
+              const plotWidth = plot.over?.clientWidth || plot.width - flowDeltaAxisSize;
+              if (!this.definition.flowDelta || plotWidth >= 90 || !splits.length) {
+                return splits;
+              }
+              return [Math.floor((splits[0] + splits.at(-1)) / 2)];
+            },
+            values: (_, vals) => vals.map((x, index) => {
+              const timestamp = this.data.datasets[0]?.pointMeta?.[x]?.timestamp;
+              if (!this.definition.flowDelta) return localFlowTime(timestamp);
+              const ms = Date.parse(timestamp);
+              return Number.isFinite(ms) ? `${flowDeltaAxisTime.format(ms)}${index === 0 ? ' ET' : ''}` : '';
+            })
           } : { values: (_, vals) => vals.map((x) => this.data.labels[x] ?? '') }),
           stroke: 'rgba(234,234,240,0.66)',
           grid: { show: false },
@@ -478,12 +524,15 @@ export class UPlotWidgetChart {
         {
           ...(this.definition.volPoints ? { label: 'vol pts',
             values: (_, vals) => vals.map((v) => Number(v).toFixed(2)) } : {}),
+          ...(this.definition.flowDelta ? {
+            values: (_, vals) => vals.map((value) => flowDeltaAxisFormat.format(value))
+          } : {}),
           ...(this.definition.gammaFlow ? { values: (_, vals) => vals.map((v) => new Intl.NumberFormat('en-US', {
             notation: 'compact', maximumFractionDigits: 1
           }).format(v)) } : {}),
           stroke: 'rgba(234,234,240,0.66)',
           grid: { stroke: 'rgba(234,234,240,0.10)', width: 1 },
-          size: this.definition.volPoints ? 60 : 46
+          size: this.definition.flowDelta ? flowDeltaAxisSize : this.definition.volPoints ? 60 : 46
         },
         ...(visible.some(({ dataset }) => dataset.yAxisID === 'ivPressure') ? [{
           scale: 'ivPressure', side: 1, label: 'IV Pressure Z', size: 48,
@@ -668,7 +717,13 @@ export class UPlotWidgetChart {
       btn.dataset.datasetIndex = String(datasetIndex);
       const swatch = document.createElement('span');
       swatch.className = 'widget-chart-legend-swatch';
-      swatch.style.background = seriesColor(dataset, this.definition.color);
+      const color = seriesColor(dataset, this.definition.color);
+      if (this.definition.controls?.flowDeltaScope && seriesDash(dataset).length) {
+        swatch.classList.add('is-dashed');
+        swatch.style.color = color;
+      } else {
+        swatch.style.background = color;
+      }
       const label = document.createElement('span');
       label.textContent = dataset?.label || `Series ${datasetIndex + 1}`;
       btn.append(swatch, label);
@@ -683,8 +738,10 @@ export class UPlotWidgetChart {
     this._chartTitle.hidden = !this.definition.volPoints;
     this._chartTitle.textContent = this.definition.volPoints
       ? [this.options.plugins?.title?.text, this.options.skewStatus].filter(Boolean).join(' · ') : '';
-    this._summary.hidden = !this.options.gammaDebug || !this.options.gammaSummary;
-    this._summary.textContent = this.options.gammaSummary || '';
+    const summary = this.options.flowDeltaSummary || (this.options.gammaDebug ? this.options.gammaSummary : '');
+    this._summary.hidden = !summary;
+    this._summary.textContent = summary || '';
+    this._renderLegend();
     const { labels, columns, visible } = this._buildData();
     this._lastBuild = { labels, visible };
     const opts = this._buildOptions(labels, visible);
@@ -705,10 +762,10 @@ export class UPlotWidgetChart {
       this._plot.setData(columns);
       this._plot.setSize({ width: opts.width, height: opts.height });
     }
-    this._renderLegend();
   }
 
   destroy() {
+    this._plotResizeObserver?.disconnect();
     this._unbindPlotClick();
     this._interestUnsubscribe?.();
     this._interestUnsubscribe = null;

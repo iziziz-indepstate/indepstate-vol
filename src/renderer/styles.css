@@ -603,6 +603,13 @@ select option {
   border-radius: 2px;
 }
 
+.widget-chart-legend-swatch.is-dashed {
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed currentColor;
+  border-radius: 0;
+}
+
 .widget-card-collapsed canvas,
 .widget-card-collapsed .widget-chart-host {
   display: none !important;
@@ -689,6 +696,98 @@ select option {
 
 .widget-card-gamma .widget-uplot-host {
   height: 240px;
+}
+
+.widget-card-flow-expiration {
+  container: flow-expiration / inline-size;
+}
+
+.widget-card-flow-expiration:not(.widget-card-collapsed) {
+  display: flex;
+  flex-direction: column;
+  height: 320px;
+}
+
+.widget-card-flow-expiration > .widget-title {
+  flex-shrink: 0;
+}
+
+.widget-card-flow-expiration .widget-title,
+.widget-card-flow-expiration .widget-controls {
+  flex-wrap: wrap;
+}
+
+.widget-card-flow-expiration .widget-controls {
+  flex: 1 1 max-content;
+  min-width: 0;
+  max-height: 84px;
+  overflow: auto;
+}
+
+.widget-card-flow-expiration .widget-control select {
+  width: auto;
+  min-width: 70px;
+}
+
+.widget-card-flow-expiration .widget-control select[data-widget-param-name="flowDeltaView"] {
+  min-width: 88px;
+}
+
+@container flow-expiration (max-width: 250px) {
+  .widget-card-flow-expiration .widget-title {
+    display: block;
+    padding-right: 0;
+  }
+
+  .widget-card-flow-expiration .widget-title h3 {
+    padding-right: 30px;
+  }
+
+  .widget-card-flow-expiration .widget-controls {
+    margin-top: 4px;
+  }
+
+  .widget-card-flow-expiration .widget-control {
+    flex-wrap: wrap;
+  }
+}
+
+.widget-card-flow-expiration .widget-chart-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.widget-card-flow-expiration .widget-uplot-host {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.widget-card-flow-expiration .widget-chart-legend {
+  flex-shrink: 0;
+  max-height: 48px;
+  overflow: auto;
+}
+
+.widget-flow-delta-summary {
+  flex-shrink: 0;
+  max-height: 54px;
+  margin-bottom: 6px;
+  overflow: auto;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.widget-flow-delta-summary::first-line {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .widget-history-control {

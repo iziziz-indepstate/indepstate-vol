@@ -241,6 +241,7 @@ function createTradingCalendarProvider({ cacheDir, fetchImpl = global.fetch, now
 
 module.exports = {
   createTradingCalendarProvider,
+  computedMarketHolidays,
   isDate,
   threeMonthsBefore,
   tradingSessions,

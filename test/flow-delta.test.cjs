@@ -1,0 +1,145 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { executionMs, parseSignedDeltaUsd } = require('../src/plugins/tape-contract-datasource/flow-delta.cjs');
+const { SCHEMA, createTapeContractStore, startTapeContractReceiver } = require('../src/plugins/tape-contract-datasource/receiver.cjs');
+
+test('reads signed dollar fields without reinterpreting a legacy option Greek', () => {
+  assert.equal(parseSignedDeltaUsd({ delta: '-3M' }), -3_000_000);
+  assert.equal(parseSignedDeltaUsd({ delta: '$-800K' }), -800_000);
+  assert.equal(parseSignedDeltaUsd({ delta: '($1,250.50)' }), -1250.5);
+  assert.equal(parseSignedDeltaUsd({ delta: '2.8M' }), 2_800_000);
+  assert.equal(parseSignedDeltaUsd({ signed_delta_usd: 0 }), 0);
+  assert.equal(parseSignedDeltaUsd({ delta: '0.45' }), null);
+});
+
+test('uses New York execution dates across DST and leaves undated previous-day prints unresolved', () => {
+  const winter = Date.parse('2026-01-05T16:00:00Z');
+  const summer = Date.parse('2026-07-07T16:00:00Z');
+  assert.equal(executionMs({ timestamp: '09:30:01.000' }, winter, winter), Date.parse('2026-01-05T14:30:01Z'));
+  assert.equal(executionMs({ timestamp: '09:30:01.000, 07-06' }, summer, summer), Date.parse('2026-07-06T13:30:01Z'));
+  assert.equal(executionMs({ timestamp: '09:30:01.000' }, winter, summer), NaN);
+  assert.equal(executionMs({ timestamp: '2026-07-30T09:30:00-04:00' }, summer, summer), Date.parse('2026-07-30T13:30:00Z'));
+});
+
+test('Flow. Delta uses only retained snapshots and clears both views with the source', async (t) => {
+  const now = () => new Date('2026-07-07T15:00:00Z');
+  const store = createTapeContractStore({ now, localZone: 'America/New_York' });
+  const server = startTapeContractReceiver({ store, port: 0 });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await once(server, 'listening');
+  const { trimSnapshotForWidgets } = await import('../src/shared/snapshot-trim.mjs');
+  const { getWidgetDefinition } = await import('../src/renderer/widgets/index.js');
+  const widget = getWidgetDefinition('flow-delta');
+  const history = [];
+  const base = { underlying: 'SPX', expiration: '2026-07-07', size_contracts: 9, aggressor_buy_sell: 'SELL' };
+  async function post(records) {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/tape-contract/batch`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ schema: SCHEMA, kind: 'tape', sentAt: now().toISOString(), records })
+    });
+    assert.equal(response.status, 200);
+    const snapshot = store.drainSnapshot();
+    if (!snapshot.noop) history.push(trimSnapshotForWidgets(snapshot, {}));
+  }
+  const put = { ...base, timestamp: '10:15:00', call_put: 'PUT', delta: '-800K', trade_id_sequence: 'put' };
+  const call = { ...base, timestamp: '10:30:00', call_put: 'CALL', delta: '3M', trade_id_sequence: 'call' };
+  const laterExpiry = {
+    ...base, expiration: '2026-07-08', timestamp: '10:31:00', call_put: 'CALL',
+    delta: '100K', trade_id_sequence: 'later-expiry'
+  };
+  await post([call]);
+  await post([put, call, laterExpiry]);
+  const plot = (flowDeltaView, flowDeltaScope) => widget.buildTimeSeries(history, { config: { flowDeltaView, flowDeltaScope } });
+  assert.equal(widget.defaultConfig.flowDeltaScope, 'all');
+  assert.equal(widget.defaultConfig.flowDeltaView, 'total');
+  assert.deepEqual(plot('total', 'all').datasets[0].data, [-800_000, 2_200_000, 2_300_000]);
+  const split = plot('split', '0dte');
+  assert.deepEqual(split.datasets.map(({ borderColor, data }) => ({ borderColor, data })), [
+    { borderColor: '#3b82f6', data: [-800_000, -800_000] },
+    { borderColor: '#f97316', data: [0, 3_000_000] }
+  ]);
+  assert.doesNotMatch(split.title, /First available trade/);
+  assert.doesNotMatch(split.chartOptions.flowDeltaSummary, /First available trade/);
+
+  history.shift();
+  assert.deepEqual(plot('total', 'all').datasets[0].data, [-800_000, -700_000]);
+  history.length = 0;
+  assert.deepEqual(plot('total', 'all').datasets[0].data, []);
+  assert.deepEqual(plot('split', '0dte').datasets.map(({ data }) => data), [[], []]);
+  assert.match(plot('total', 'all').title, /No usable trades/);
+
+  await post([{ ...call, timestamp: '10:32:00', delta: '1K', trade_id_sequence: 'after-reset' }]);
+  assert.deepEqual(plot('total', 'all').datasets[0].data, [1000]);
+});
+
+test('preserves local-clock correction and excludes prints after the early close', () => {
+  const localNow = () => new Date('2026-12-10T19:06:00Z');
+  const localStore = createTapeContractStore({ now: localNow, localZone: 'Asia/Nicosia' });
+  const base = { underlying: 'SPX', expiration: '2026-12-10', timezone: 'America/New_York' };
+  localStore.ingestEnvelope({ schema: SCHEMA, kind: 'tape', sentAt: localNow().toISOString(), records: [
+    { ...base, timestamp: '21:05:57.000', delta: '2.9M', trade_id_sequence: 'live' },
+    { ...base, timestamp: '19:37:00.000, 12-10', delta: '-40K', trade_id_sequence: 'older' }
+  ] });
+  assert.deepEqual(localStore.drainSnapshot().tape.records.map(({ flowDelta }) => [flowDelta.ms, flowDelta.amount]), [
+    [Date.parse('2026-12-10T19:05:57Z'), 2_900_000],
+    [Date.parse('2026-12-10T17:37:00Z'), -40_000]
+  ]);
+
+  const earlyNow = () => new Date('2026-11-27T18:20:00Z');
+  const earlyStore = createTapeContractStore({ now: earlyNow, localZone: 'America/New_York' });
+  earlyStore.ingestEnvelope({ schema: SCHEMA, kind: 'tape', sentAt: earlyNow().toISOString(), records: [
+    { ...base, expiration: '2026-11-30', timestamp: '12:59:59', delta: '1K', trade_id_sequence: 'regular' },
+    { ...base, expiration: '2026-11-30', timestamp: '13:00:01', delta: '2K', trade_id_sequence: 'after' }
+  ] });
+  assert.deepEqual(earlyStore.drainSnapshot().tape.records.map((r) => r.flowDelta?.amount), [1000, undefined]);
+});
+
+test('starts a new session from the latest retained execution date', async () => {
+  const { buildFlowDeltaSeries } = await import('../src/shared/flow-delta-series.mjs');
+  const record = (date, amount, zeroDte = true) => ({
+    call_put: 'PUT', flowDelta: { date, ms: Date.parse(`${date}T14:00:00Z`), amount, zeroDte }
+  });
+  const history = [{ provider: 'tape-contract', tape: { records: [
+    record('2026-07-07', 3000),
+    record('2026-07-08', -2000, false),
+    record('2026-07-07', 1000)
+  ] } }];
+  assert.deepEqual(buildFlowDeltaSeries(history, 'all').points.map(({ value }) => value), [-2000]);
+  assert.deepEqual(buildFlowDeltaSeries(history, '0dte').points, []);
+});
+
+test('comparison aligns 0DTE and All by minute and styles only the All overlay', async () => {
+  const { getWidgetDefinition } = await import('../src/renderer/widgets/index.js');
+  const { normalizeWidgetParamValue } = await import('../src/renderer/widgets/widget-params.js');
+  const widget = getWidgetDefinition('flow-delta');
+  const date = '2026-07-07';
+  const trade = (clock, amount, zeroDte, call_put) => ({
+    call_put, flowDelta: { date, ms: Date.parse(`${date}T${clock}Z`), amount, zeroDte }
+  });
+  const history = [{ provider: 'tape-contract', tape: { records: [
+    trade('14:14:00', 100, false, 'CALL'),
+    trade('14:15:00', -20, true, 'PUT'),
+    trade('14:15:30', 5, false, 'CALL'),
+    trade('14:16:00', 3, false, 'CALL')
+  ] } }];
+  const plot = (flowDeltaView) => widget.buildTimeSeries(history, {
+    config: { flowDeltaView, flowDeltaScope: normalizeWidgetParamValue('flowDeltaScope', 'compare') }
+  });
+  const total = plot('total');
+  assert.deepEqual(total.labels, ['14:14:00', '14:15:30', '14:16:00'].map((clock) => `${date}T${clock}.000Z`));
+  assert.deepEqual(total.datasets.map(({ data }) => data), [[null, -20, -20], [100, 85, 88]]);
+  assert.equal(total.datasets[0].borderDash, undefined);
+  assert.deepEqual(total.datasets[1].borderDash, [4, 4]);
+  assert.equal(total.datasets[1].borderColor, '#38bdf899');
+  assert.equal(total.datasets[1].drawOrder, -1);
+
+  const split = plot('split');
+  assert.deepEqual(split.datasets.map(({ data, borderColor }) => [data, borderColor]), [
+    [[null, -20, -20], '#3b82f6'],
+    [[null, 0, 0], '#f97316'],
+    [[0, -20, -20], '#3b82f699'],
+    [[100, 105, 108], '#f9731699']
+  ]);
+  assert.equal(new Set(split.datasets.map(({ seriesKey }) => seriesKey)).size, 4);
+});

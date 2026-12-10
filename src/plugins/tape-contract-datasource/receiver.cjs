@@ -1,4 +1,5 @@
 const http = require('http');
+const { tapeAnalyticsForBatch } = require('./flow-delta.cjs');
 
 const SCHEMA = 'tape.contract.csv.v1';
 const KINDS = new Set(['tape', 'contract', 'quote', 'calibration']);
@@ -194,7 +195,7 @@ function dedupeKey(kind, record) {
   return kind === 'tape' ? tapeDedupeKey(record) : contractDedupeKey(record);
 }
 
-function createTapeContractStore({ now = () => new Date() } = {}) {
+function createTapeContractStore({ now = () => new Date(), localZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
   const seen = {
     tape: new Set(), contract: new Set(), quote: new Set(), calibration: new Set()
   };
@@ -216,7 +217,11 @@ function createTapeContractStore({ now = () => new Date() } = {}) {
     let duplicate = 0;
     // Validate the whole batch before accepting any records.
     const normalizedRecords = envelope.records.map((record) => normalizeRecord(kind, record));
-    for (const normalized of normalizedRecords) {
+    const receivedAt = now();
+    const analytics = kind === 'tape'
+      ? tapeAnalyticsForBatch(envelope.records, envelope.sentAt, receivedAt.getTime(), localZone)
+      : null;
+    for (const [index, normalized] of normalizedRecords.entries()) {
       stats.received[kind] += 1;
       const key = dedupeKey(kind, normalized);
       if (seen[kind].has(key)) {
@@ -227,14 +232,15 @@ function createTapeContractStore({ now = () => new Date() } = {}) {
       seen[kind].add(key);
       pending[kind].push({
         ...normalized,
+        ...analytics?.[index],
         _dedupeKey: key,
-        _receivedAt: now().toISOString(),
+        _receivedAt: receivedAt.toISOString(),
         _sentAt: envelope.sentAt
       });
       accepted += 1;
       stats.accepted[kind] += 1;
     }
-    stats.lastReceivedAt = now().toISOString();
+    stats.lastReceivedAt = receivedAt.toISOString();
     return {
       ok: true,
       schema: SCHEMA,
