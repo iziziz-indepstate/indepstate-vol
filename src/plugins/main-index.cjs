@@ -3,6 +3,7 @@ const {
   createScheduledRefreshLifecycle
 } = require('./auto-launch-datasource/lifecycle.cjs');
 const { activateTapeContractDataSource } = require('./tape-contract-datasource/main.cjs');
+const { activateLocalTapeDumps } = require('./local-tape-dumps/main.cjs');
 
 const dataSourceLifecycleToolsPlugin = {
   id: 'datasource-lifecycle-tools',
@@ -24,6 +25,11 @@ const appMainPluginManifests = [
     id: 'tape-contract-datasource',
     title: 'Tape Contract DataSource',
     activateMain: activateTapeContractDataSource
+  },
+  {
+    id: 'local-tape-dumps',
+    title: 'Local. Tape Dumps',
+    activateMain: activateLocalTapeDumps
   }
 ];
 

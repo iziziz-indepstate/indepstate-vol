@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { optionFlowTickWidget, optionFlowBalancedTickWidget } from '../src/renderer/widgets/option-flow-tick-widget.js';
 import { gammaFlowWidget, gammaImbalanceWidget } from '../src/renderer/widgets/gamma-flow-widget.js';
-import { flowTimeSplits, localFlowTime } from '../src/renderer/widgets/option-flow-chart.js';
+import { flowAxisCalendar, flowTimeSplits, localFlowTime } from '../src/renderer/widgets/option-flow-chart.js';
+import { flowDeltaWidget } from '../src/renderer/widgets/flow-delta-widget.js';
 import { UPlotWidgetChart, createWidgetCard } from '../src/renderer/widgets/widget-renderers.js';
 import { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange } from '../src/renderer/widgets/widget-params.js';
 
@@ -104,7 +105,60 @@ test('local time formatting and responsive splits only label existing observatio
   const narrow = flowTimeSplits({ width: 300 }, 1.2, 99.8, 100);
   const wide = flowTimeSplits({ width: 1000 }, 1.2, 99.8, 100);
   assert.ok(wide.length > narrow.length);
+  assert.equal(wide.at(-1), 99);
   assert.ok([...narrow, ...wide].every((x) => Number.isInteger(x) && x >= 2 && x <= 99));
+});
+
+test('calendar labels and day boundaries follow the displayed time zone', () => {
+  const timestamps = ['2026-12-31T23:59:00Z', '2027-01-01T04:59:00Z', '2027-01-01T05:01:00Z'];
+  assert.deepEqual(flowAxisCalendar(timestamps.slice(0, 2), true), { boundaries: [], dateLabels: [] });
+  assert.deepEqual(flowAxisCalendar(timestamps, true), {
+    boundaries: [2], dateLabels: ['31/12/26', '31/12/26', '01/01/27']
+  });
+  const localDates = [new Date(2026, 11, 9, 23, 55).toISOString(), new Date(2026, 11, 10, 0, 5).toISOString()];
+  assert.deepEqual(flowAxisCalendar(localDates, false), { boundaries: [1], dateLabels: ['09/12', '10/12'] });
+});
+
+test('all Flow axes add dates and draw the day boundary when history grows', () => {
+  const oldDocument = globalThis.document;
+  const oldComputedStyle = globalThis.getComputedStyle;
+  const node = () => ({ style: {}, classList: { add() {} }, replaceChildren() {}, clientWidth: 800 });
+  globalThis.document = { createElement: node };
+  globalThis.getComputedStyle = () => ({ height: '240px' });
+  class Plot {
+    constructor(options) { this.options = options; }
+    setData() {}
+    setSize() {}
+    destroy() {}
+  }
+  try {
+    for (const definition of [...definitions, flowDeltaWidget]) {
+      const chart = new UPlotWidgetChart(Plot, node(), definition);
+      const timestamps = definition.flowDelta ? ['2026-12-09T14:30:00Z', '2026-12-10T14:30:00Z']
+        : [new Date(2026, 11, 9, 9, 30).toISOString(), new Date(2026, 11, 10, 9, 30).toISOString()];
+      chart.data = { labels: timestamps.slice(0, 1), datasets: [{ data: [1] }] };
+      chart.update();
+      const { axes, hooks } = chart._plot.options;
+      assert.deepEqual(axes[0].values(null, [0]), [definition.flowDelta ? '09:30 ET' : '09:30:00']);
+      chart.data = { labels: timestamps, datasets: [{ data: [1, 2] }] };
+      chart.update();
+      assert.deepEqual(axes[0].values(null, [0, 1]), definition.flowDelta
+        ? ['09/12 09:30 ET', '10/12 09:30']
+        : ['09/12 09:30:00', '10/12 09:30:00']);
+      const starts = [];
+      hooks.draw[0]({
+        valToPos: (value) => value * 100,
+        bbox: { left: 0, top: 10, width: 100, height: 100 },
+        ctx: { save() {}, restore() {}, setLineDash() {}, beginPath() {}, stroke() {},
+          moveTo: (x, y) => starts.push([x, y]), lineTo() {} }
+      });
+      assert.deepEqual(starts[0], [50, 10]);
+      chart.destroy();
+    }
+  } finally {
+    globalThis.document = oldDocument;
+    globalThis.getComputedStyle = oldComputedStyle;
+  }
 });
 
 test('uPlot renders the overlay first on its own axis and retains flow visibility on toggles', () => {

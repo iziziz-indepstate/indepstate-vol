@@ -1,0 +1,108 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { loadTapeDumpHistory } = require('../src/plugins/local-tape-dumps/main.cjs');
+
+const header = 'timestamp,timezone,underlying,expiration,strike,call_put,trade_price,size/contracts,premium,bid,ask,mid,underlying_price,aggressor/buy_sell,condition/flag,trade_id/sequence,complex_order_id,exchange,IV,delta,gamma,oi,tape_id';
+
+function trade(date, clock, id, { zone = 'Asia/Nicosia', expiration = date, delta = '1.2M', gamma = '-35K' } = {}) {
+  return `${date} ${clock},${zone},SPX,${expiration},"7,020",PUT,$40.8,15,$61K,40.8,40.9,40.85,"$7,033.3",SELL,"A, ""B""",${id},,CBOE,33.10%,${delta},${gamma},628,${id}`;
+}
+
+async function archive(t, files) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'is-vol-tape-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await Promise.all(Object.entries(files).map(([name, csv]) => fs.writeFile(path.join(directory, name), csv)));
+  return { directory, filter: 'weekly-50k' };
+}
+
+test('reads execution dates, normalizes current CSV, and merges repeated captures', async (t) => {
+  const folder = await archive(t, {
+    '2026-12-11-weekly-50k-flow.csv': [
+      `\uFEFF${header}`,
+      trade('2026-12-10', '16:41:11', 'new'),
+      trade('2026-12-10', '16:41:11', 'another'),
+      trade('2026-12-10', '23:53:55', 'eth', { zone: 'ETH', expiration: '2026-12-11' })
+    ].join('\r\n'),
+    '2026-12-10-weekly-50k-flow.csv': `${header}\n${trade('2026-12-10', '16:41:11', 'old')}\n${trade('2026-12-09', '16:41:11', 'earlier')}`,
+    '2026-12-09-weekly-50k-flow.csv': 'timestamp,timezone,delta\n16:00:00,ETH,8M',
+    '2026-12-12-weekly-50k-flow.csv': `${header}\n${trade('2026-12-11', '16:41:11', 'legacy').replace('2026-12-11 16:41:11', '"16:41:11, 12-11"')}`,
+    '2026-12-12-spx-1dte-50k-flow.csv': `${header}\n${trade('2026-12-11', '16:41:11', 'other-filter')}`
+  });
+  const last = await loadTapeDumpHistory(folder);
+  assert.equal(last.unsupported, 2);
+  assert.equal(last.tradeCount, 3);
+  assert.equal(last.history.length, 2);
+  const [regular, eth] = last.history;
+  assert.equal(regular.time, '2026-12-10T14:41:11.000Z');
+  assert.equal(regular.px, 7033.3);
+  const row = regular.tape.records[0];
+  assert.equal(row.condition_flag, 'A, "B"');
+  assert.equal(row.gamma, -35_000);
+  assert.equal(row.strike, 7020);
+  assert.equal(row.flowDelta.amount, 1_200_000);
+  assert.notEqual(row._dedupeKey, regular.tape.records[1]._dedupeKey);
+  assert.equal(eth.tape.records[0].session_segment, 'ETH');
+  assert.equal(eth.time, '2026-12-10T21:53:55.000Z');
+  assert.equal(eth.tape.records[0].flowDelta, undefined);
+  const earlier = await loadTapeDumpHistory({ ...folder, startDate: '2026-12-09', endDate: '2026-12-09' });
+  assert.equal(earlier.tradeCount, 1);
+  assert.equal(earlier.history[0].time.slice(0, 10), '2026-12-09');
+  const empty = await loadTapeDumpHistory({ ...folder, startDate: '2026-12-11' });
+  assert.deepEqual(empty.history, []);
+  await assert.rejects(loadTapeDumpHistory({ ...folder, startDate: '2026-12-11', endDate: '2026-12-10' }), /valid trade date range/);
+  await assert.rejects(loadTapeDumpHistory({ ...folder, directory: path.join(folder.directory, 'missing') }), /Cannot read tape dumps folder/);
+});
+
+test('passes more than 200 points through Flow and restarts the session totals', async (t) => {
+  const dates = ['2026-12-09', '2026-12-10'];
+  const rows = dates.flatMap((date) => Array.from({ length: 106 }, (_, index) => {
+    const iso = new Date(Date.parse(`${date}T16:30:00Z`) + index * 60_000).toISOString();
+    return trade(date, iso.slice(11, 19), `${date}:${index}`);
+  }));
+  const folder = await archive(t, { '2026-12-11-weekly-50k-flow.csv': [header, ...rows].join('\n') });
+  const { history } = await loadTapeDumpHistory({ ...folder, startDate: dates[0], endDate: dates[1] });
+  const { buildFlowDeltaSeries } = await import('../src/shared/flow-delta-series.mjs');
+  const { gammaFlowWidget, gammaImbalanceWidget } = await import('../src/renderer/widgets/gamma-flow-widget.js');
+  const { getWidgetDefinition } = await import('../src/renderer/widgets/index.js');
+  assert.equal(history.length, 212);
+  const { points } = buildFlowDeltaSeries(history, 'all');
+  assert.equal(points.length, 212);
+  assert.equal(points[105].value, 127_200_000);
+  assert.equal(points[106].value, 1_200_000);
+  const gamma = gammaFlowWidget.buildTimeSeries(history, { config: { gammaMode: 'revalued' } });
+  assert.equal(gamma.labels.length, 212);
+  assert.equal(gamma.datasets[0].data[105], -3_710_000);
+  assert.equal(gamma.datasets[0].data[106], -35_000);
+  assert.equal(gamma.summary.settings.gammaMode, 'executed');
+  const imbalance = gammaImbalanceWidget.buildTimeSeries(history, { config: { gammaAnalysis: 'relative' } });
+  assert.equal(imbalance.datasets[0].label, 'Raw B');
+  assert.equal(imbalance.datasets[0].data.at(-1), -1);
+  for (const type of ['option-flow-tick', 'option-flow-balanced-tick']) {
+    const widget = getWidgetDefinition(type);
+    assert.equal(widget.buildTimeSeries(history, { config: widget.defaultConfig }).labels.length, 212);
+  }
+});
+
+test('saves the Flow source per tab and keeps both source configurations on switching', async () => {
+  const { setTabFlowProvider, sourceForWidget, normalizeTabDataSources } = await import('../src/shared/data-sources.mjs');
+  const getDefinition = (type) => ({ providerKey: type === 'flow' ? 'tape-contract' : 'tradingview' });
+  const live = { id: 'one', widgets: [{ type: 'flow' }, { type: 'other' }] };
+  normalizeTabDataSources(live, getDefinition);
+  const archive = structuredClone(live);
+  archive.id = 'two';
+  archive.dataSources = [];
+  normalizeTabDataSources(archive, getDefinition);
+  const original = archive.dataSources[0];
+  original.providerConfig.pollSec = 12;
+  const { source } = setTabFlowProvider(archive, 'local-tape-dumps');
+  source.providerConfig.filter = 'spx-1dte-50k';
+  const restored = normalizeTabDataSources(JSON.parse(JSON.stringify(archive)), getDefinition);
+  assert.equal(sourceForWidget(restored, archive.widgets[0], getDefinition).providerConfig.filter, 'spx-1dte-50k');
+  assert.equal(sourceForWidget(restored, archive.widgets[1], getDefinition).providerKey, 'tradingview');
+  assert.equal(sourceForWidget(live, archive.widgets[0], getDefinition).providerKey, 'tape-contract');
+  assert.equal(setTabFlowProvider(restored, 'tape-contract').source.providerConfig.pollSec, 12);
+  assert.equal(setTabFlowProvider(restored, 'local-tape-dumps').source.providerConfig.filter, 'spx-1dte-50k');
+});

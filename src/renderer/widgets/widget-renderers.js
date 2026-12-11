@@ -2,7 +2,7 @@ import { WIDGET_PARAM_NAMES } from './widget-params.js';
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 import { createWidgetExtensionControlsHtml } from '../widget-extensions.js';
 import { gammaFlowControls } from './gamma-flow-controls.js';
-import { flowTimeSplits, localFlowTime } from './option-flow-chart.js';
+import { flowAxisCalendar, flowTimeSplits, localFlowTime } from './option-flow-chart.js';
 
 let chartJsLoadPromise = null;
 let uPlotLoadPromise = null;
@@ -85,7 +85,7 @@ export function createWidgetCard(widget, definition, options = {}) {
   const extensionControls = createWidgetExtensionControlsHtml(widget, options.widgetExtensions || []);
   const controls = Object.keys(controlsConfig).length || extensionControls
     ? `<div class="widget-controls widget-controls-inline">
-        ${controlsConfig.gammaFlow ? gammaFlowControls(widget, controlsConfig.gammaAnalysis) : ''}
+        ${controlsConfig.gammaFlow ? gammaFlowControls(widget, controlsConfig.gammaAnalysis, options.archive) : ''}
         ${controlsConfig.flowDeltaScope ? `<label class="widget-control">Expiration
           <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
             <option value="all" ${!['0dte', 'compare'].includes(widget?.config?.flowDeltaScope) ? 'selected' : ''}>All</option>
@@ -502,18 +502,23 @@ export class UPlotWidgetChart {
           show: !hideXAxisValues,
           ...(this.definition.optionFlow ? {
             splits: (plot, _axis, min, max) => {
-              const splits = flowTimeSplits(plot, min, max, this.data.labels.length);
+              const labelWidth = this._flowCalendar.dateLabels.length ? 120 : 90;
+              const splits = flowTimeSplits(plot, min, max, this.data.labels.length, labelWidth);
               const plotWidth = plot.over?.clientWidth || plot.width - flowDeltaAxisSize;
-              if (!this.definition.flowDelta || plotWidth >= 90 || !splits.length) {
+              if (plotWidth >= labelWidth || !splits.length || (!this.definition.flowDelta && labelWidth === 90)) {
                 return splits;
               }
               return [Math.floor((splits[0] + splits.at(-1)) / 2)];
             },
             values: (_, vals) => vals.map((x, index) => {
-              const timestamp = this.data.datasets[0]?.pointMeta?.[x]?.timestamp;
-              if (!this.definition.flowDelta) return localFlowTime(timestamp);
+              const timestamp = this._flowTimestamps[x];
               const ms = Date.parse(timestamp);
-              return Number.isFinite(ms) ? `${flowDeltaAxisTime.format(ms)}${index === 0 ? ' ET' : ''}` : '';
+              if (!Number.isFinite(ms)) return '';
+              const day = this._flowCalendar.dateLabels[x];
+              const time = this.definition.flowDelta
+                ? `${flowDeltaAxisTime.format(ms)}${index === 0 ? ' ET' : ''}`
+                : localFlowTime(timestamp);
+              return day ? `${day} ${time}` : time;
             })
           } : { values: (_, vals) => vals.map((x) => this.data.labels[x] ?? '') }),
           stroke: 'rgba(234,234,240,0.66)',
@@ -556,16 +561,31 @@ export class UPlotWidgetChart {
           dash: seriesDash(dataset)
         }))
       ],
-      ...(this.definition.showZeroLine ? { hooks: { draw: [(plot) => {
-        const y = plot.valToPos(0, 'y', true);
+      ...(this.definition.optionFlow || this.definition.showZeroLine ? { hooks: { draw: [(plot) => {
+        const boundaries = this._flowCalendar?.boundaries ?? [];
+        if (!boundaries.length && !this.definition.showZeroLine) return;
         const { ctx, bbox } = plot;
         ctx.save();
-        ctx.strokeStyle = 'rgba(234,234,240,0.45)';
         ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(bbox.left, y);
-        ctx.lineTo(bbox.left + bbox.width, y);
-        ctx.stroke();
+        if (boundaries.length) {
+          ctx.strokeStyle = 'rgba(234,234,240,0.25)';
+          ctx.beginPath();
+          for (const index of boundaries) {
+            const x = plot.valToPos(index - 0.5, 'x', true);
+            if (x < bbox.left || x > bbox.left + bbox.width) continue;
+            ctx.moveTo(x, bbox.top);
+            ctx.lineTo(x, bbox.top + bbox.height);
+          }
+          ctx.stroke();
+        }
+        if (this.definition.showZeroLine) {
+          const y = plot.valToPos(0, 'y', true);
+          ctx.strokeStyle = 'rgba(234,234,240,0.45)';
+          ctx.beginPath();
+          ctx.moveTo(bbox.left, y);
+          ctx.lineTo(bbox.left + bbox.width, y);
+          ctx.stroke();
+        }
         ctx.restore();
       }] } } : {})
     };
@@ -744,6 +764,11 @@ export class UPlotWidgetChart {
     this._renderLegend();
     const { labels, columns, visible } = this._buildData();
     this._lastBuild = { labels, visible };
+    if (this.definition.optionFlow) {
+      const points = this.data.datasets[0]?.pointMeta;
+      this._flowTimestamps = labels.map((label, index) => points?.[index]?.timestamp ?? label);
+      this._flowCalendar = flowAxisCalendar(this._flowTimestamps, this.definition.flowDelta);
+    }
     const opts = this._buildOptions(labels, visible);
     const seriesSignature = this._signatureFor(visible);
     const shouldRecreate = this._plot && this._seriesSignature !== seriesSignature;

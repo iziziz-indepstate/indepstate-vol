@@ -9,6 +9,9 @@ const compactDollars = new Intl.NumberFormat('en-US', {
 const easternTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit'
 });
+const easternDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
+});
 
 const totalSeries = { field: 'value', label: 'Cumulative signed delta (USD)', seriesKey: 'signedDeltaUsd' };
 const splitSeries = [
@@ -21,7 +24,8 @@ const minuteOf = (ms) => Math.floor(ms / 60_000);
 function alignPoints(points, timeline) {
   const updates = new Map(points.map((point) => [minuteOf(point.ms), point]));
   let latest = null;
-  return timeline.map(({ ms }) => {
+  return timeline.map(({ ms, date }) => {
+    if (date && latest?.date !== date) latest = null;
     latest = updates.get(minuteOf(ms)) ?? latest;
     return latest;
   });
@@ -53,10 +57,11 @@ export const flowDeltaWidget = {
     const compare = scope === 'compare';
     const { points, rejected, unclassified } = buildFlowDeltaSeries(history, scope);
     const visiblePoints = split ? points.filter((point) => point.put != null) : points;
+    const showDate = visiblePoints[0]?.date !== visiblePoints.at(-1)?.date;
     const zeroDte = compare ? buildFlowDeltaSeries(history, '0dte').points : [];
     const allSummary = describeTotal(points.at(-1), split);
     const totals = compare
-      ? [`0DTE ${describeTotal(zeroDte.at(-1), split)}`, `All ${allSummary}`]
+      ? [`0DTE ${describeTotal(zeroDte.at(-1)?.date === points.at(-1)?.date ? zeroDte.at(-1) : null, split)}`, `All ${allSummary}`]
       : [allSummary];
     const details = [
       rejected ? `Skipped trades ${rejected}` : '',
@@ -85,8 +90,10 @@ export const flowDeltaWidget = {
           pointMeta,
           tooltipFormatter({ dataIndex }) {
             const point = pointMeta[dataIndex];
-            return point?.value == null ? []
-              : [`${easternTime.format(Date.parse(point.timestamp))} ET`, `${name}: ${dollars.format(point.value)}`];
+            if (point?.value == null) return [];
+            const ms = Date.parse(point.timestamp);
+            const date = showDate ? `${easternDate.format(ms)} ` : '';
+            return [`${date}${easternTime.format(ms)} ET`, `${name}: ${dollars.format(point.value)}`];
           }
         };
       }))

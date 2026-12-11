@@ -1,9 +1,24 @@
 export function buildFlowDeltaSeries(history, scope) {
   const minutes = new Map();
+  const points = [];
+  const archive = history.some((snapshot) => snapshot?.historical === true);
   let date = '';
   let rejected = 0;
   let unclassified = 0;
   let firstClassified = Infinity;
+
+  function appendSession() {
+    let value = 0;
+    let put = 0;
+    let call = 0;
+    for (const point of [...minutes.values()].sort((a, b) => a.ms - b.ms)) {
+      value += point.value;
+      put += point.put ?? 0;
+      call += point.call ?? 0;
+      points.push({ ms: point.ms, value, ...(archive ? { date } : {}),
+        ...(point.ms >= firstClassified ? { put, call } : {}) });
+    }
+  }
 
   for (const snapshot of history) {
     if (snapshot?.provider !== 'tape-contract') continue;
@@ -11,10 +26,10 @@ export function buildFlowDeltaSeries(history, scope) {
       const event = trade.flowDelta;
       if (!event?.date || event.date < date) continue;
       if (event.date > date) {
+        if (archive) appendSession();
+        else { rejected = 0; unclassified = 0; }
         date = event.date;
         minutes.clear();
-        rejected = 0;
-        unclassified = 0;
         firstClassified = Infinity;
       }
       if (scope === '0dte' && !event.zeroDte) continue;
@@ -38,14 +53,6 @@ export function buildFlowDeltaSeries(history, scope) {
     }
   }
 
-  let value = 0;
-  let put = 0;
-  let call = 0;
-  const points = [...minutes.values()].sort((a, b) => a.ms - b.ms).map((point) => {
-    value += point.value;
-    put += point.put ?? 0;
-    call += point.call ?? 0;
-    return { ms: point.ms, value, ...(point.ms >= firstClassified ? { put, call } : {}) };
-  });
+  appendSession();
   return { points, rejected, unclassified };
 }

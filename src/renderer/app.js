@@ -1,5 +1,5 @@
 import { migrateMultiExpirySkewConfig } from '../shared/multi-expiry-skew.mjs';
-import { DATA_SOURCE_LABELS, ensureDataSource, normalizeTabDataSources, sourceForWidget, sourceView } from '../shared/data-sources.mjs';
+import { DATA_SOURCE_LABELS, ensureDataSource, normalizeTabDataSources, setTabFlowProvider, sourceForWidget, sourceView, widgetProviderKey } from '../shared/data-sources.mjs';
 import { TradingViewProvider } from '../shared/tradingview-provider.js';
 import { tradingViewStatusNotice } from '../shared/tradingview-data-status.mjs';
 import { TheBlockProvider } from '../shared/theblock-provider.js';
@@ -50,7 +50,17 @@ const providers = {
   },
   'tape-contract': {
     fetchSnapshot: (config) => window.appBridge.getDataSourceSnapshot('tape-contract', config)
+  },
+  'local-tape-dumps': {
+    fetchHistory: (config) => window.appBridge.getDataSourceSnapshot('local-tape-dumps', config)
   }
+};
+
+const tapeDumpFields = {
+  tapeDumpDirectory: 'directory',
+  tapeDumpFilter: 'filter',
+  tapeDumpStartDate: 'startDate',
+  tapeDumpEndDate: 'endDate'
 };
 
 const state = {
@@ -322,10 +332,11 @@ function setPollState(isRunning) {
 function updatePollingControlsForActiveTab() {
   const tab = activeTab();
   const running = tabIsRunning(tab);
-  const allRunning = Boolean(tab?.dataSources?.length) && tab.dataSources.every((source) => tabTimers.has(source.id));
+  const pollable = (tab?.dataSources || []).filter((source) => providers[source.providerKey]?.fetchSnapshot);
+  const allRunning = pollable.length > 0 && pollable.every((source) => tabTimers.has(source.id));
   const refreshing = Boolean(tab?.dataSources?.some((source) => sourceRefreshInFlight.has(source.id)));
   const startBtn = $('startBtn');
-  startBtn.disabled = !tab?.dataSources?.length || allRunning || refreshing;
+  startBtn.disabled = !pollable.length || allRunning || refreshing;
   startBtn.classList.toggle('is-active', running);
   startBtn.setAttribute('aria-pressed', String(running));
   $('stopBtn').disabled = !running;
@@ -557,10 +568,16 @@ function persist() {
   persistQueued = false;
   lastPersistStartedAt = Date.now();
   const start = performance.now();
+  const historyBySource = { ...state.historyBySource };
+  for (const tab of state.tabs) {
+    for (const source of tab.dataSources) {
+      if (source.providerKey === 'local-tape-dumps') delete historyBySource[source.id];
+    }
+  }
   window.appBridge.saveState({
     activeTabId: state.activeTabId,
     tabs: state.tabs,
-    historyBySource: state.historyBySource
+    historyBySource
   }).catch((err) => {
     console.warn('Failed to persist dashboard state', err);
   }).finally(() => {
@@ -681,6 +698,9 @@ function trimHistoryForTab(tab) {
 }
 
 function applyTabToForm(tab) {
+  const flow = tab?.dataSources.find((source) => ['tape-contract', 'local-tape-dumps'].includes(source.providerKey));
+  $('flowDataSourceField').hidden = !flow;
+  $('flowDataSource').value = flow?.providerKey || 'tape-contract';
   const select = $('dataSourceSelect');
   select.replaceChildren();
   for (const source of tab?.dataSources || []) {
@@ -694,7 +714,9 @@ function applyTabToForm(tab) {
   select.disabled = !tab;
   document.querySelectorAll('.config-grid input').forEach((input) => { input.disabled = !tab; });
   updateProviderConfigVisibility(tab?.providerKey || '');
-  for (const id of ['saveRawSnapshots', 'compactHistorySnapshots']) $(id).closest('label').hidden = !tab;
+  for (const id of ['saveRawSnapshots', 'compactHistorySnapshots']) {
+    $(id).closest('label').hidden = !tab || tab.providerKey === 'local-tape-dumps';
+  }
   showSourceStatuses();
   if (!tab) { renderDataSourceLifecycleControls(null); return; }
   tab.providerConfig = normalizeProviderConfig(tab.providerConfig || {});
@@ -709,6 +731,7 @@ function applyTabToForm(tab) {
   $('keepPoints').value = String(tab.providerConfig.keepPoints ?? 200);
   $('saveRawSnapshots').checked = shouldSaveRawSnapshots(tab);
   $('compactHistorySnapshots').checked = shouldCompactHistorySnapshots(tab);
+  for (const [id, key] of Object.entries(tapeDumpFields)) $(id).value = tab.providerConfig[key] || '';
   renderDataSourceLifecycleControls(tab);
 }
 
@@ -716,6 +739,10 @@ function readFormToTab(tab) {
   tab = selectedSource(tab);
   if (!tab) return;
   const providerKey = tab.providerKey;
+  if (providerKey === 'local-tape-dumps') {
+    tab.providerConfig = Object.fromEntries(Object.entries(tapeDumpFields).map(([id, key]) => [key, $(id).value.trim()]));
+    return;
+  }
   const nextConfig = {
     ...(tab.providerConfig || {}),
     saveRawSnapshots: $('saveRawSnapshots').checked,
@@ -1415,7 +1442,8 @@ async function renderWidgets() {
     normalizeWidgetPluginConfig(widget, appPluginManifests);
 
     grid.appendChild(createWidgetCard(widget, definition, {
-      widgetExtensions: applicableWidgetExtensions(appPluginManifests, widget, definition)
+      widgetExtensions: applicableWidgetExtensions(appPluginManifests, widget, definition),
+      archive: widgetProviderKey(tab, definition) === 'local-tape-dumps'
     }));
   }
 
@@ -2302,7 +2330,7 @@ function addWidget(type) {
 
   const wasRunning = tabIsRunning(tab);
   const previousCount = tab.dataSources.length;
-  const source = ensureDataSource(tab, definition.providerKey, defaultExpiry());
+  const source = ensureDataSource(tab, widgetProviderKey(tab, definition), defaultExpiry());
   if (tab.dataSources.length !== previousCount) {
     selectedSourceByTab.set(tab.id, source.id);
     applyTabToForm(tab);
@@ -2377,6 +2405,22 @@ async function tickTab(tabId) {
   }
 
   try {
+    if (provider.fetchHistory) {
+      if (!tab.providerConfig.directory) {
+        setTabStatus(tabId, 'Choose a tape dumps folder');
+        return;
+      }
+      setTabStatus(tabId, `Loading tape dumps (${tab.title})...`);
+      const { history, tradeCount, filesRead, skipped, unsupported } = await provider.fetchHistory(tab.providerConfig);
+      if (!isCurrent()) return;
+      state.historyBySource[tabId] = history;
+      latestBySource.delete(tabId);
+      tickTabIfActive(tabId);
+      const summary = tradeCount ? `${tradeCount} trades` : 'No trades for the selected filter and dates';
+      const issues = [skipped ? `${skipped} unreadable rows` : '', unsupported ? `${unsupported} unsupported CSV files` : ''].filter(Boolean);
+      setTabStatus(tabId, [summary, `${filesRead} CSV files read`, ...issues].join(' • '));
+      return;
+    }
     setTabStatus(tabId, `Loading snapshot (${tab.title})...`);
     let point = await profileMeasure('tick:fetchSnapshot', {
       tabId,
@@ -2490,7 +2534,7 @@ async function tickTab(tabId) {
 
 function startTabPolling(tabId) {
   const tab = viewForSourceId(tabId);
-  if (!tab) return;
+  if (!tab || !providers[tab.providerKey]?.fetchSnapshot) return;
   stopTabPolling(tabId);
   const poll = Math.max(1, Number(tab.providerConfig.pollSec) || 5);
   tickTab(tabId);
@@ -2632,6 +2676,43 @@ function bindEvents() {
     applyTabToForm(tab);
   });
 
+  $('flowDataSource').addEventListener('change', () => {
+    const tab = activeTab();
+    if (!tab) return;
+    const changed = setTabFlowProvider(tab, $('flowDataSource').value);
+    if (!changed) return;
+    const { previous, source } = changed;
+    const wasRunning = tabTimers.has(previous.id);
+    stopTabPolling(previous.id);
+    invalidateSource(previous.id);
+    if (previous.providerKey === 'local-tape-dumps') delete state.historyBySource[previous.id];
+    selectedSourceByTab.set(tab.id, source.id);
+    for (const widget of sourceView(tab, source, getWidgetDefinition).widgets) clearWidgetData(tab.id, widget.id);
+    applyTabToForm(tab);
+    renderWidgets();
+    updatePollingControlsForActiveTab();
+    persistUiState();
+    if (source.providerKey === 'local-tape-dumps') tickTab(source.id);
+    else if (wasRunning || tabIsRunning(tab)) startTabPolling(source.id);
+    syncDataSourcesToMain().catch((err) => console.warn('Failed to sync Flow source', err));
+  });
+
+  for (const id of Object.keys(tapeDumpFields)) {
+    $(id).addEventListener('change', () => {
+      const tab = activeTab();
+      const source = selectedSource(tab);
+      if (source?.providerKey !== 'local-tape-dumps') return;
+      readFormToTab(tab);
+      invalidateSource(source.id);
+      delete state.historyBySource[source.id];
+      for (const widget of sourceView(tab, source, getWidgetDefinition).widgets) clearWidgetData(tab.id, widget.id);
+      renderWidgets();
+      persistUiState();
+      tickTab(source.id);
+      syncDataSourcesToMain().catch((err) => console.warn('Failed to sync archive settings', err));
+    });
+  }
+
   ['apiBase', 'ticker', 'root', 'expiryStart', 'expiryEnd', 'yahooSymbol', 'pollSec', 'keepPoints', 'saveRawSnapshots', 'compactHistorySnapshots'].forEach((id) => {
     $(id).addEventListener('change', () => {
       const tab = activeTab();
@@ -2734,7 +2815,8 @@ function bindDataSourceLifecycleBridge() {
     latestBySource.delete(source.id);
     for (const widget of sourceView(tab, source, getWidgetDefinition).widgets) clearWidgetData(tab.id, widget.id);
     if (tab.id === state.activeTabId) { applyTabToForm(tab); renderWidgets(); }
-    if (tabTimers.has(source.id)) startTabPolling(source.id);
+    if (source.providerKey === 'local-tape-dumps') tickTab(source.id);
+    else if (tabTimers.has(source.id)) startTabPolling(source.id);
     persistUiState();
   });
 
@@ -2790,6 +2872,10 @@ async function init() {
   renderWidgets();
   updatePollingControlsForActiveTab();
   setTabStatus(state.activeTabId, 'ready');
+  for (const tab of state.tabs) {
+    const archive = tab.dataSources.find((source) => source.providerKey === 'local-tape-dumps');
+    if (archive) tickTab(archive.id);
+  }
   await syncDataSourcesToMain();
   persistUiState();
   if (profilerEnabled) {

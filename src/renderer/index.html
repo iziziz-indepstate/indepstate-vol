@@ -39,6 +39,24 @@
           <label>Data source
             <select id="dataSourceSelect" aria-label="Data source settings"></select>
           </label>
+          <label id="flowDataSourceField" hidden>Flow data source
+            <select id="flowDataSource">
+              <option value="tape-contract">Tape Contract</option>
+              <option value="local-tape-dumps">Local. Tape Dumps</option>
+            </select>
+          </label>
+          <label data-provider-setting="local-tape-dumps" hidden>Tape dumps folder
+            <input id="tapeDumpDirectory" placeholder="Absolute folder path" />
+          </label>
+          <label data-provider-setting="local-tape-dumps" hidden>SpotGamma filter
+            <input id="tapeDumpFilter" placeholder="weekly-50k" />
+          </label>
+          <label data-provider-setting="local-tape-dumps" hidden>Trade date from
+            <input id="tapeDumpStartDate" type="date" />
+          </label>
+          <label data-provider-setting="local-tape-dumps" hidden>Trade date through
+            <input id="tapeDumpEndDate" type="date" />
+          </label>
           <label data-provider-setting="tradingview">API Base
             <input id="apiBase" />
           </label>
