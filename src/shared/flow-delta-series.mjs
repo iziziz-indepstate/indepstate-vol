@@ -1,4 +1,4 @@
-export function buildFlowDeltaSeries(history, scope) {
+export function buildFlowDeltaSeries(history, scope, { rthOnly = true } = {}) {
   const minutes = new Map();
   const points = [];
   const archive = history.some((snapshot) => snapshot?.historical === true);
@@ -24,7 +24,7 @@ export function buildFlowDeltaSeries(history, scope) {
     if (snapshot?.provider !== 'tape-contract') continue;
     for (const trade of snapshot.tape?.records ?? []) {
       const event = trade.flowDelta;
-      if (!event?.date || event.date < date) continue;
+      if (!event?.date || event.date < date || (rthOnly && event.rth === false)) continue;
       if (event.date > date) {
         if (archive) appendSession();
         else { rejected = 0; unclassified = 0; }

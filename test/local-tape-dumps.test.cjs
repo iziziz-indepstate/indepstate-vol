@@ -46,7 +46,11 @@ test('reads execution dates, normalizes current CSV, and merges repeated capture
   assert.notEqual(row._dedupeKey, regular.tape.records[1]._dedupeKey);
   assert.equal(eth.tape.records[0].session_segment, 'ETH');
   assert.equal(eth.time, '2026-12-10T21:53:55.000Z');
-  assert.equal(eth.tape.records[0].flowDelta, undefined);
+  assert.equal(eth.tape.records[0].flowDelta.rth, false);
+  assert.equal(eth.tape.records[0].flowDelta.amount, 1_200_000);
+  const { buildFlowDeltaSeries } = await import('../src/shared/flow-delta-series.mjs');
+  assert.equal(buildFlowDeltaSeries(last.history, 'all').points.at(-1).value, 2_400_000);
+  assert.equal(buildFlowDeltaSeries(last.history, 'all', { rthOnly: false }).points.at(-1).value, 3_600_000);
   const earlier = await loadTapeDumpHistory({ ...folder, startDate: '2026-12-09', endDate: '2026-12-09' });
   assert.equal(earlier.tradeCount, 1);
   assert.equal(earlier.history[0].time.slice(0, 10), '2026-12-09');

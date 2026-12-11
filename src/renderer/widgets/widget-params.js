@@ -15,6 +15,7 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_DISPLAY_MODE: 'flowDisplayMode',
   FLOW_DELTA_SCOPE: 'flowDeltaScope',
   FLOW_DELTA_VIEW: 'flowDeltaView',
+  FLOW_DELTA_RTH_ONLY: 'flowDeltaRthOnly',
   SHOW_UNDERLYING: 'showUnderlying',
   EXCLUDE_FLAGGED_TRADES: 'excludeFlaggedTrades',
   DISPLAY_POINT_OFFSET: 'displayPointOffset',
@@ -75,6 +76,8 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
       return str === '0dte' || str === 'compare' ? str : 'all';
     case WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW:
       return str === 'split' ? 'split' : 'total';
+    case WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY:
+      return rawValue !== false && rawValue !== 'false';
 
     case WIDGET_PARAM_NAMES.SHOW_UNDERLYING:
     case WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES:
@@ -107,6 +110,7 @@ export function shouldRefreshOnWidgetParamChange(paramName) {
     || paramName === WIDGET_PARAM_NAMES.FLOW_DISPLAY_MODE
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW
+    || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY
     || paramName === WIDGET_PARAM_NAMES.DISPLAY_POINT_OFFSET
     || paramName === WIDGET_PARAM_NAMES.DISPLAY_POINT_LIMIT
     || paramName === WIDGET_PARAM_NAMES.EXPIRATION

@@ -208,7 +208,7 @@ The **View** control switches between **Total** (the default) and **Put / Call**
 
 The receiver accepts SpotGamma amounts with currency notation or K, M and B suffixes. Producers can also send a numeric `signed_delta_usd` or set `delta_unit` to `usd` for a numeric `delta`. The contribution already reflects trade direction and size. For dated replay, supply a dated `executed_at` or `timestamp`. A live time-only timestamp uses the sender's local date when it agrees with the receipt date. The legacy SpotGamma publisher can label browser-local times as New York. IS-VOL uses the machine's time zone for that batch when a recent print is in the future in New York and is consistent with the local clock.
 
-The widget uses regular New York trading hours with the SPXW expiration cutoff and the standard early closes. It calculates from the latest session represented in the source's retained snapshots. Each plotted point is the running total at the last eligible trade of its minute.
+**RTH Only** is enabled by default and uses regular New York trading hours with the SPXW expiration cutoff and the standard early closes. Turn it off to include trades at every hour available in the source. Live mode uses the latest eligible New York date in retained history. Archive totals restart on each New York date. Each plotted point is the running total at the last eligible trade of its minute.
 
 Clearing the source clears this widget. When `keepPoints` drops old snapshots, their trades drop out of the running total as well. The widget reads the same live history as other tape widgets, so a separate delta journal cannot restore old data after a reset or restart.
 

@@ -99,6 +99,10 @@ export function createWidgetCard(widget, definition, options = {}) {
             <option value="split" ${widget?.config?.flowDeltaView === 'split' ? 'selected' : ''}>Put / Call</option>
           </select>
         </label>` : ''}
+        ${controlsConfig.flowDeltaRthOnly ? `<label class="widget-control widget-control-checkbox">
+          <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY}" ${widget?.config?.flowDeltaRthOnly !== false ? 'checked' : ''} />
+          <span>RTH Only</span>
+        </label>` : ''}
         ${controlsConfig.excludeFlaggedTrades ? `<label class="widget-control widget-control-checkbox" title="Exclude trades with a non-empty condition_flag">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES}" ${(widget?.config?.excludeFlaggedTrades ?? definition?.defaultConfig?.excludeFlaggedTrades) === true ? 'checked' : ''} />
           <span>Exclude flagged trades</span>

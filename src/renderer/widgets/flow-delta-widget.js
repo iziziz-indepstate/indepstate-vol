@@ -49,16 +49,17 @@ export const flowDeltaWidget = {
   optionFlow: true,
   flowDelta: true,
   showZeroLine: true,
-  defaultConfig: { flowDeltaScope: 'all', flowDeltaView: 'total' },
-  controls: { flowDeltaScope: true, flowDeltaView: true },
+  defaultConfig: { flowDeltaScope: 'all', flowDeltaView: 'total', flowDeltaRthOnly: true },
+  controls: { flowDeltaScope: true, flowDeltaView: true, flowDeltaRthOnly: true },
   buildTimeSeries(history, widget) {
     const scope = widget?.config?.flowDeltaScope;
     const split = widget?.config?.flowDeltaView === 'split';
     const compare = scope === 'compare';
-    const { points, rejected, unclassified } = buildFlowDeltaSeries(history, scope);
+    const options = { rthOnly: widget?.config?.flowDeltaRthOnly !== false };
+    const { points, rejected, unclassified } = buildFlowDeltaSeries(history, scope, options);
     const visiblePoints = split ? points.filter((point) => point.put != null) : points;
     const showDate = visiblePoints[0]?.date !== visiblePoints.at(-1)?.date;
-    const zeroDte = compare ? buildFlowDeltaSeries(history, '0dte').points : [];
+    const zeroDte = compare ? buildFlowDeltaSeries(history, '0dte', options).points : [];
     const allSummary = describeTotal(points.at(-1), split);
     const totals = compare
       ? [`0DTE ${describeTotal(zeroDte.at(-1)?.date === points.at(-1)?.date ? zeroDte.at(-1) : null, split)}`, `All ${allSummary}`]

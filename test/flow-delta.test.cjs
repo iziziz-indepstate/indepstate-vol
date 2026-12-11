@@ -73,7 +73,7 @@ test('Flow. Delta uses only retained snapshots and clears both views with the so
   assert.deepEqual(plot('total', 'all').datasets[0].data, [1000]);
 });
 
-test('preserves local-clock correction and excludes prints after the early close', () => {
+test('preserves local-clock correction and marks prints after the early close as non-RTH', () => {
   const localNow = () => new Date('2026-12-10T19:06:00Z');
   const localStore = createTapeContractStore({ now: localNow, localZone: 'Asia/Nicosia' });
   const base = { underlying: 'SPX', expiration: '2026-12-10', timezone: 'America/New_York' };
@@ -92,7 +92,36 @@ test('preserves local-clock correction and excludes prints after the early close
     { ...base, expiration: '2026-11-30', timestamp: '12:59:59', delta: '1K', trade_id_sequence: 'regular' },
     { ...base, expiration: '2026-11-30', timestamp: '13:00:01', delta: '2K', trade_id_sequence: 'after' }
   ] });
-  assert.deepEqual(earlyStore.drainSnapshot().tape.records.map((r) => r.flowDelta?.amount), [1000, undefined]);
+  assert.deepEqual(earlyStore.drainSnapshot().tape.records.map(({ flowDelta }) => [flowDelta.amount, flowDelta.rth]), [
+    [1000, true], [2000, false]
+  ]);
+});
+
+test('RTH Only defaults on and switching it off adds extended-hours trades to both comparison series', async () => {
+  const { getWidgetDefinition } = await import('../src/renderer/widgets/index.js');
+  const { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange } = await import('../src/renderer/widgets/widget-params.js');
+  const now = () => new Date('2026-07-07T21:00:00Z');
+  const store = createTapeContractStore({ now, localZone: 'America/New_York' });
+  const base = { underlying: 'SPX', expiration: '2026-07-07', call_put: 'CALL' };
+  store.ingestEnvelope({ schema: SCHEMA, kind: 'tape', sentAt: now().toISOString(), records: [
+    { ...base, timestamp: '08:59:00', delta: '2K', trade_id_sequence: 'pre' },
+    { ...base, timestamp: '09:30:00', delta: '3K', trade_id_sequence: 'rth' },
+    { ...base, timestamp: '16:01:00', delta: '4K', trade_id_sequence: 'after-0dte' },
+    { ...base, expiration: '2026-07-08', timestamp: '16:10:00', delta: '5K', trade_id_sequence: 'rth-later-expiration' },
+    { ...base, expiration: '2026-07-08', timestamp: '16:16:00', delta: '6K', trade_id_sequence: 'after' }
+  ] });
+  const { trimSnapshotForWidgets } = await import('../src/shared/snapshot-trim.mjs');
+  const history = [trimSnapshotForWidgets(store.drainSnapshot(), { widgets: [] })];
+  const widget = getWidgetDefinition('flow-delta');
+  const compare = (config) => widget.buildTimeSeries(history, { config: { flowDeltaScope: 'compare', ...config } });
+  assert.equal(widget.defaultConfig.flowDeltaRthOnly, true);
+  assert.deepEqual(compare({}).datasets.map(({ data }) => data), [[3000, 3000], [3000, 8000]]);
+  const off = normalizeWidgetParamValue('flowDeltaRthOnly', false);
+  assert.equal(off, false);
+  assert.ok(shouldRefreshOnWidgetParamChange('flowDeltaRthOnly'));
+  assert.deepEqual(compare({ flowDeltaRthOnly: off }).datasets.map(({ data }) => data), [
+    [2000, 5000, 9000, 9000, 9000], [2000, 5000, 9000, 14_000, 20_000]
+  ]);
 });
 
 test('starts a new session from the latest retained execution date', async () => {

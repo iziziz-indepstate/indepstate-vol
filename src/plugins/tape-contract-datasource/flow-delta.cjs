@@ -124,9 +124,10 @@ function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone,
     const { date, clock } = execution ?? received;
     const zeroDte = String(record.expiration ?? '').trim() === date;
     const close = regularClose(date, zeroDte);
-    if (close && clock >= OPEN && clock <= close) {
-      analytics.flowDelta = { date, ms: execution ? ms : null, amount: execution ? parseSignedDeltaUsd(record) : null, zeroDte };
-    }
+    analytics.flowDelta = {
+      date, ms: execution ? ms : null, amount: execution ? parseSignedDeltaUsd(record) : null, zeroDte,
+      rth: Boolean(close && clock >= OPEN && clock <= close)
+    };
     return analytics;
   });
 }
