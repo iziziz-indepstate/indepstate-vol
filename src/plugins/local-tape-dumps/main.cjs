@@ -2,41 +2,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { SCHEMA, attachTapeContractAtmPrice, normalizeTapeRecord } = require('../tape-contract-datasource/receiver.cjs');
 const { executionMs, parseSignedDeltaUsd, tapeAnalyticsForBatch } = require('../tape-contract-datasource/flow-delta.cjs');
+const { CAPTURE_ZONE, FILTER_SLUG, FILE_NAME, COLUMNS, isDate, readCsv, captureZoneForRows } = require('./format.cjs');
 
-const CAPTURE_ZONE = 'Asia/Nicosia';
-const FILE_NAME = /^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)-flow\.csv$/i;
 const TRADE_TIME = /^(\d{4}-\d{2}-\d{2})[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/;
-const COLUMNS = [
-  'timestamp', 'timezone', 'underlying', 'expiration', 'strike', 'call_put', 'trade_price',
-  'size/contracts', 'premium', 'bid', 'ask', 'mid', 'underlying_price', 'aggressor/buy_sell',
-  'condition/flag', 'trade_id/sequence', 'complex_order_id', 'exchange', 'IV', 'delta',
-  'gamma', 'oi', 'tape_id'
-];
-
-function isDate(value) {
-  const ms = Date.parse(value);
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(ms)
-    && new Date(ms).toISOString().slice(0, 10) === value;
-}
-
-function readCsv(text) {
-  const rows = [];
-  const fields = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\n|\r|$)/y;
-  const csv = text.replace(/^\uFEFF/, '');
-  let row = [];
-  while (fields.lastIndex < csv.length) {
-    const match = fields.exec(csv);
-    if (!match) throw new Error('Invalid CSV field');
-    row.push(match[1] == null ? match[2] : match[1].replace(/""/g, '"'));
-    if (match[3] === ',') {
-      if (fields.lastIndex < csv.length) continue;
-      row.push('');
-    }
-    if (row.length > 1 || row[0] !== '') rows.push(row);
-    row = [];
-  }
-  return rows;
-}
 
 function number(value) {
   return parseSignedDeltaUsd({ signed_delta_usd: value });
@@ -48,7 +16,10 @@ function normalizeTrade(row, captureZone) {
   const segment = row.timezone === 'ETH' ? 'ETH' : undefined;
   // The exporter uses ETH in place of its browser time zone for extended hours.
   const timezone = segment ? captureZone : (row.timezone || captureZone);
-  const ms = executionMs({ timestamp: row.timestamp, timezone }, 0, 0);
+  // Recorder files include an absolute time to distinguish repeated wall times at a DST change.
+  const absolute = row.executed_at ? Date.parse(row.executed_at) : NaN;
+  const ms = Number.isFinite(absolute) && /T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(row.executed_at)
+    ? absolute : executionMs({ timestamp: row.timestamp, timezone }, 0, 0);
   if (!Number.isFinite(ms)) return null;
   const timestamp = new Date(ms).toISOString();
   const record = normalizeTapeRecord({
@@ -80,13 +51,14 @@ function parseCapture(csv, startDate, endDate) {
   const indices = COLUMNS.map((key) => header.indexOf(key));
   const timestampIndex = header.indexOf('timestamp');
   if (rows.length && !rows.some((row) => TRADE_TIME.test(row[timestampIndex]?.trim()))) return null;
-  const zoneIndex = header.indexOf('timezone');
-  const captureZone = rows.find((row) => row[zoneIndex]?.includes('/'))?.[zoneIndex] || CAPTURE_ZONE;
+  const captureZone = captureZoneForRows(rows, header.indexOf('timezone'));
+  const executionIndex = header.indexOf('executed_at');
   const trades = [];
   let skipped = 0;
   for (const fields of rows) {
     if (fields.length !== header.length) { skipped++; continue; }
     const row = Object.fromEntries(COLUMNS.map((key, index) => [key, fields[indices[index]].trim()]));
+    if (executionIndex >= 0) row.executed_at = fields[executionIndex].trim();
     const trade = normalizeTrade(row, captureZone);
     if (!trade) { skipped++; continue; }
     if ((!startDate || trade.date >= startDate) && (!endDate || trade.date <= endDate)) trades.push(trade);
@@ -136,7 +108,7 @@ function snapshotHistory(trades) {
 
 async function loadTapeDumpHistory({ directory, filter, startDate = '', endDate = '' } = {}) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('Enter an absolute path to the tape dumps folder');
-  if (typeof filter !== 'string' || !/^[a-z0-9][a-z0-9-]*$/i.test(filter)) throw new Error('Enter a saved SpotGamma filter slug');
+  if (typeof filter !== 'string' || !FILTER_SLUG.test(filter)) throw new Error('Enter a saved SpotGamma filter slug');
   if ((startDate && !isDate(startDate)) || (endDate && !isDate(endDate)) || (startDate && endDate && startDate > endDate)) {
     throw new Error('Enter a valid trade date range');
   }

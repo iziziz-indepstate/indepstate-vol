@@ -65,6 +65,31 @@ If there are no new deduped records, the plugin returns a no-op snapshot. No-op 
 
 ## Storage
 
+### Record daily Flow CSVs
+
+On a Flow tab, expand **Data** and select **Tape Contract** in the data source settings. Under **Tape CSV recorder**, turn on **Record Tape Contract trades**, set the recording folder, file suffix and interval, and click **Save recorder settings**. The settings apply immediately across the app.
+
+IS-VOL stores the settings in `Documents/IS-VOL/config.json`. You can also edit the `tapeDumpRecorder` property in that file and restart the app.
+
+```json
+{
+  "tapeDumpRecorder": {
+    "enabled": true,
+    "directory": "",
+    "suffix": "spx-all",
+    "intervalSeconds": 60
+  }
+}
+```
+
+Recording is off by default. An empty `directory` uses `Documents/IS-VOL/Data/Tape Dumps`. You can supply an absolute path instead. The suffix accepts letters, digits and hyphens and must start with a letter or digit. The interval is a whole number of seconds and defaults to 60.
+
+IS-VOL records incoming executions while the recorder is enabled, including when no Flow tab is open. It appends each trade to the file for its receipt date in the computer's local time zone and flushes buffered trades on normal exit. Trades without a resolvable execution timestamp or valid contract are skipped and logged. Stable trade IDs prevent repeat delivery from adding the same trade again to the same daily file after a restart.
+
+To view `2026-12-09-spx-all-flow.csv`, point [Local. Tape Dumps](local-tape-dumps.md) at the recording folder and enter `spx-all` in **SpotGamma filter**. **Trade date** filters the execution date in each row. Use a single writer per recording folder and suffix.
+
+### Snapshots and history
+
 The datasource follows the same raw/compact rules as other providers:
 
 - raw snapshot saving stores full non-empty drained batches

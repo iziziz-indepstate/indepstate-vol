@@ -712,7 +712,7 @@ function applyTabToForm(tab) {
   tab = selectedSourceView(tab);
   select.value = tab?.id || '';
   select.disabled = !tab;
-  document.querySelectorAll('.config-grid input').forEach((input) => { input.disabled = !tab; });
+  $('dataSourceConfig').querySelectorAll('input').forEach((input) => { input.disabled = !tab; });
   updateProviderConfigVisibility(tab?.providerKey || '');
   for (const id of ['saveRawSnapshots', 'compactHistorySnapshots']) {
     $(id).closest('label').hidden = !tab || tab.providerKey === 'local-tape-dumps';
@@ -2615,7 +2615,61 @@ function clearActiveTabSnapshot() {
   setTabStatus(tab.id, `snapshot cleared • ${tab.title}`);
 }
 
+function bindTapeDumpRecorderSettings() {
+  const bridge = window.appBridge;
+  const form = $('tapeDumpRecorderForm');
+  const fields = $('tapeDumpRecorderFields');
+  const enabled = $('tapeDumpRecorderEnabled');
+  const directory = $('tapeDumpRecorderDirectory');
+  const suffix = $('tapeDumpRecorderSuffix');
+  const interval = $('tapeDumpRecorderInterval');
+  const status = $('tapeDumpRecorderStatus');
+
+  function showSettings(settings) {
+    enabled.checked = settings.enabled;
+    directory.value = settings.directory;
+    directory.placeholder = settings.defaultDirectory || 'Default recording folder';
+    suffix.value = settings.suffix;
+    interval.value = settings.intervalSeconds;
+    status.textContent = settings.error || (settings.enabled ? 'Recording is on.' : 'Recording is off.');
+  }
+
+  if (typeof bridge.getTapeDumpRecorderSettings !== 'function') return;
+  bridge.getTapeDumpRecorderSettings().then((settings) => {
+    showSettings(settings);
+    fields.disabled = false;
+  }).catch((error) => { status.textContent = `Could not load recorder settings. ${error.message}`; });
+
+  $('chooseTapeDumpRecorderDirectory').addEventListener('click', async () => {
+    fields.disabled = true;
+    try {
+      const selected = await bridge.chooseTapeDumpRecorderDirectory();
+      if (selected) directory.value = selected;
+    } catch (error) {
+      status.textContent = `Could not open the folder picker. ${error.message}`;
+    } finally {
+      fields.disabled = false;
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    fields.disabled = true;
+    try {
+      const settings = await bridge.saveTapeDumpRecorderSettings({
+        enabled: enabled.checked, directory: directory.value, suffix: suffix.value, intervalSeconds: interval.valueAsNumber
+      });
+      showSettings(settings);
+    } catch (error) {
+      status.textContent = `Could not save recorder settings. ${error.message}`;
+    } finally {
+      fields.disabled = false;
+    }
+  });
+}
+
 function bindEvents() {
+  bindTapeDumpRecorderSettings();
   window.addEventListener('keydown', (evt) => {
     if (!evt.ctrlKey || !evt.shiftKey || String(evt.key).toLowerCase() !== 'p') return;
     evt.preventDefault();

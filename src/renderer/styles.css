@@ -260,6 +260,34 @@ body {
   border-top: 1px solid var(--border);
 }
 
+.recorder-fields {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.recorder-folder {
+  display: flex;
+  gap: 6px;
+}
+
+.recorder-folder-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.recorder-folder input {
+  flex: 1;
+  min-width: 0;
+}
+
+.recorder-fields > button,
+.recorder-status:not(:empty) {
+  margin-top: 8px;
+}
+
 .lifecycle-title {
   margin: 0 0 8px;
   color: var(--muted);

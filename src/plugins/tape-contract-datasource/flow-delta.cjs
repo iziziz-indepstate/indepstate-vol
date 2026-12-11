@@ -103,13 +103,20 @@ function regularClose(date, expiresToday) {
   return expiresToday ? '16:00:00.000' : '16:15:00.000';
 }
 
-function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone) {
+function tapeExecutionsForBatch(records, sentAt, receivedAt, localZone) {
   const sent = Date.parse(sentAt);
-  const received = localTime(receivedAt);
   const batchZone = spotGammaBatchZone(records, sent, receivedAt, localZone);
   return records.map((record) => {
     const zoneOverride = batchZone && legacySpotGammaClock(record) ? batchZone : undefined;
-    const ms = executionMs(record, sent, receivedAt, { zoneOverride });
+    return executionMs(record, sent, receivedAt, { zoneOverride });
+  });
+}
+
+function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone,
+  executions = tapeExecutionsForBatch(records, sentAt, receivedAt, localZone)) {
+  const received = localTime(receivedAt);
+  return records.map((record, index) => {
+    const ms = executions[index];
     const execution = Number.isFinite(ms) ? localTime(ms) : null;
     const analytics = execution ? { executionDate: execution.date } : {};
     const root = String(record.underlying ?? '').trim().toUpperCase();
@@ -124,4 +131,4 @@ function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone) {
   });
 }
 
-module.exports = { tapeAnalyticsForBatch, parseSignedDeltaUsd, executionMs };
+module.exports = { tapeAnalyticsForBatch, tapeExecutionsForBatch, parseSignedDeltaUsd, executionMs, localTime };

@@ -1,7 +1,7 @@
 const path = require('path');
-const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
 const { loadState, saveUiState } = require('./store.cjs');
-const { appConfigPath, ensureAppConfig, readTradingViewCookie } = require('./app-config.cjs');
+const { appConfigPath, readAppConfig, readTradingViewCookie, saveTapeDumpRecorderConfig } = require('./app-config.cjs');
 const { loadLocalMarketSeries } = require('./local-market-data.cjs');
 const { createMarketDataService } = require('./market-data-providers.cjs');
 const { createRealizedCorrelationService } = require('./realized-correlation-provider.cjs');
@@ -31,6 +31,7 @@ let scheduledStateSavePromise = Promise.resolve();
 let dataSourceLifecycleRegistry = null;
 let dataSourceLifecycleTimer = null;
 let mainPluginCleanup = null;
+let quitFlush = null;
 let harScheduler = null;
 let rendererCommandSeq = 0;
 const pendingRendererCommands = new Map();
@@ -207,9 +208,18 @@ function patchDataSourceConfig(tabId, partial, dataSourceId) {
   return { ok: true };
 }
 
-async function activateMainPlugins() {
+async function activateMainPlugins(appConfig, configFile) {
   const { activateMainAppPlugins, appMainPluginManifests } = require('../plugins/main-index.cjs');
   mainPluginCleanup = activateMainAppPlugins(appMainPluginManifests, {
+    appConfig,
+    tapeDumpDirectory: path.join(path.dirname(configFile), 'Data', 'Tape Dumps'),
+    saveTapeDumpRecorder: (settings) => saveTapeDumpRecorderConfig(configFile, settings),
+    chooseTapeDumpDirectory: async (event) => {
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      const options = { title: 'Choose a Tape CSV recording folder', properties: ['openDirectory', 'createDirectory'] };
+      const result = await (owner ? dialog.showOpenDialog(owner, options) : dialog.showOpenDialog(options));
+      return result.canceled ? null : result.filePaths[0];
+    },
     ipc: {
       handle(channel, listener) {
         ipcMain.handle(channel, listener);
@@ -239,7 +249,7 @@ function startDataSourceLifecycleLoop() {
 app.whenReady().then(async () => {
   profiler.setEnabled(profilerEnabledFromLaunch());
   const configFile = appConfigPath(app);
-  await ensureAppConfig(configFile).catch(() => console.warn(`Could not create app configuration: ${configFile}`));
+  const appConfig = await readAppConfig(configFile).catch((err) => console.warn(err.message));
   startAutoUpdater();
   Menu.setApplicationMenu(null);
   const marketDataService = createMarketDataService({
@@ -477,7 +487,8 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('profiler:is-enabled', async () => profiler.isEnabled());
 
-  await activateMainPlugins().catch((err) => console.warn('Failed to activate main plugins', err));
+  await activateMainPlugins(appConfig, configFile)
+    .catch((err) => console.warn('Failed to activate main plugins', err));
   createWindow();
   startDataSourceLifecycleLoop();
   mcpServer = startMcpServer({
@@ -490,13 +501,12 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', (event) => {
-  harScheduler?.stop();
-  if (scheduledStateSaveTimer) {
+  if (quitFlush) {
     event.preventDefault();
-    flushScheduledStateSave()
-      .finally(() => app.quit());
     return;
   }
+  harScheduler?.stop();
+  const stateFlush = scheduledStateSaveTimer ? flushScheduledStateSave() : null;
   if (mcpServer) {
     mcpServer.close().catch(() => {});
     mcpServer = null;
@@ -505,11 +515,16 @@ app.on('before-quit', (event) => {
     clearInterval(dataSourceLifecycleTimer);
     dataSourceLifecycleTimer = null;
   }
-  if (typeof mainPluginCleanup === 'function') {
-    mainPluginCleanup();
-    mainPluginCleanup = null;
-  }
+  const pluginFlush = mainPluginCleanup?.();
+  mainPluginCleanup = null;
   dataSourceLifecycleRegistry?.cleanup();
+  if (stateFlush || pluginFlush) {
+    event.preventDefault();
+    quitFlush = Promise.allSettled([stateFlush, pluginFlush]).finally(() => {
+      quitFlush = null;
+      app.quit();
+    });
+  }
 });
 
 app.on('window-all-closed', () => {

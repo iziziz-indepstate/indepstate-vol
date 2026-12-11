@@ -45,13 +45,18 @@ function activateMainAppPlugins(manifests, context) {
     }
   }
   return () => {
+    const pending = [];
     for (const cleanup of cleanups.splice(0).reverse()) {
       try {
-        cleanup();
+        const result = cleanup();
+        if (result?.then) {
+          pending.push(result.catch((err) => console.warn('Failed to deactivate main plugin cleanup', err)));
+        }
       } catch (err) {
         console.warn('Failed to deactivate main plugin cleanup', err);
       }
     }
+    if (pending.length) return Promise.all(pending);
   };
 }
 

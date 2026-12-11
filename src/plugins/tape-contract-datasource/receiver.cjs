@@ -1,5 +1,5 @@
 const http = require('http');
-const { tapeAnalyticsForBatch } = require('./flow-delta.cjs');
+const { tapeAnalyticsForBatch, tapeExecutionsForBatch } = require('./flow-delta.cjs');
 
 const SCHEMA = 'tape.contract.csv.v1';
 const KINDS = new Set(['tape', 'contract', 'quote', 'calibration']);
@@ -195,7 +195,9 @@ function dedupeKey(kind, record) {
   return kind === 'tape' ? tapeDedupeKey(record) : contractDedupeKey(record);
 }
 
-function createTapeContractStore({ now = () => new Date(), localZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
+function createTapeContractStore({
+  now = () => new Date(), localZone = Intl.DateTimeFormat().resolvedOptions().timeZone, onTapeAccepted
+} = {}) {
   const seen = {
     tape: new Set(), contract: new Set(), quote: new Set(), calibration: new Set()
   };
@@ -218,8 +220,11 @@ function createTapeContractStore({ now = () => new Date(), localZone = Intl.Date
     // Validate the whole batch before accepting any records.
     const normalizedRecords = envelope.records.map((record) => normalizeRecord(kind, record));
     const receivedAt = now();
-    const analytics = kind === 'tape'
-      ? tapeAnalyticsForBatch(envelope.records, envelope.sentAt, receivedAt.getTime(), localZone)
+    const executions = kind === 'tape'
+      ? tapeExecutionsForBatch(envelope.records, envelope.sentAt, receivedAt.getTime(), localZone)
+      : null;
+    const analytics = executions
+      ? tapeAnalyticsForBatch(envelope.records, envelope.sentAt, receivedAt.getTime(), localZone, executions)
       : null;
     for (const [index, normalized] of normalizedRecords.entries()) {
       stats.received[kind] += 1;
@@ -239,6 +244,9 @@ function createTapeContractStore({ now = () => new Date(), localZone = Intl.Date
       });
       accepted += 1;
       stats.accepted[kind] += 1;
+      if (executions && onTapeAccepted) {
+        onTapeAccepted(envelope.records[index], normalized, executions[index], receivedAt, envelope.sentAt);
+      }
     }
     stats.lastReceivedAt = receivedAt.toISOString();
     return {

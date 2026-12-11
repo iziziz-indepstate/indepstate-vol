@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const { appConfigPath, ensureAppConfig, readTradingViewCookie } = require('../src/main/app-config.cjs');
+const { appConfigPath, ensureAppConfig, readAppConfig, readTradingViewCookie, saveTapeDumpRecorderConfig } = require('../src/main/app-config.cjs');
 
 async function configFixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'is-vol-app-config-'));
@@ -42,4 +42,17 @@ test('rejects corrupt configuration and invalid cookie values without exposing s
     await assert.rejects(readTradingViewCookie(file), (err) => !err.message.includes('SECRET') && err.message.includes(file));
     assert.equal(await fs.readFile(file, 'utf8'), content);
   }
+});
+
+test('saving recorder settings validates the input and preserves unrelated app config', async (t) => {
+  const file = await configFixture(t);
+  await ensureAppConfig(file);
+  const previous = { tradingview: { cookie: 'sessionid=test' }, other: { value: 1 } };
+  await fs.writeFile(file, JSON.stringify(previous));
+  const value = { enabled: true, directory: '', suffix: ' Test-SPX ', intervalSeconds: 30 };
+  const saved = await saveTapeDumpRecorderConfig(file, value);
+  assert.deepEqual(saved, { ...value, suffix: 'test-spx' });
+  await assert.rejects(saveTapeDumpRecorderConfig(file, { ...value, suffix: '../invalid' }), /suffix/);
+  await assert.rejects(saveTapeDumpRecorderConfig(file, { ...value, directory: 'relative' }), /absolute/);
+  assert.deepEqual(await readAppConfig(file), { ...previous, tapeDumpRecorder: saved });
 });

@@ -19,6 +19,7 @@ TradingView session cookies can be configured in `Documents/IS-VOL/config.json`,
 
 - **Provider abstraction**: the renderer keeps a `providers[providerKey]` map. The current live option-chain provider is `TradingViewProvider`.
 - **Tape Contract datasource**: the `tape-contract` provider receives `tape.contract.csv.v1` option-flow batches over local HTTP and drains deduped records into tab history. Details: [Tape Contract Datasource](docs/tape-contract-datasource.md).
+- **Local. Tape Dumps** loads saved SpotGamma CSV trades for a selected filter and date range on a Flow tab. See [Local. Tape Dumps](docs/local-tape-dumps.md).
 - **Widget abstraction**: each widget lives in `src/renderer/widgets/` and is composed through the central widget registry.
 - **Widget data outputs**: widgets can publish structured outputs for other widgets to consume. This makes derived widgets depend on widget contracts instead of recalculating upstream logic. Details: [Widget Data Contracts](docs/widget-data-contracts.md).
 - **Widget events and plugins**: widgets declare interaction event contracts and publish demand-driven events through scoped event ports. App plugins subscribe to those events for side effects such as clipboard commands. Details: [Widget Event Contracts](docs/widget-event-contracts.md).

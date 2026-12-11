@@ -35,7 +35,7 @@
         <div id="dataSourceStatuses" class="status" aria-live="polite"></div>
         <div id="tradingViewDataNotice" class="datasource-data-notice" role="status" aria-live="polite" hidden></div>
         <div id="globalStatus" class="status">ready</div>
-        <div class="config-grid">
+        <div id="dataSourceConfig" class="config-grid">
           <label>Data source
             <select id="dataSourceSelect" aria-label="Data source settings"></select>
           </label>
@@ -90,6 +90,32 @@
             <span>Compact history snapshots</span>
           </label>
         </div>
+        <form id="tapeDumpRecorderForm" class="lifecycle-controls" data-provider-setting="tape-contract" hidden>
+          <h3 class="lifecycle-title">Tape CSV recorder</h3>
+          <fieldset id="tapeDumpRecorderFields" class="recorder-fields" disabled>
+            <div class="config-grid">
+              <label class="checkbox-field">
+                <input id="tapeDumpRecorderEnabled" type="checkbox" />
+                <span>Record Tape Contract trades</span>
+              </label>
+              <div class="recorder-folder-field">
+                <label for="tapeDumpRecorderDirectory">Recording folder</label>
+                <span class="recorder-folder">
+                  <input id="tapeDumpRecorderDirectory" />
+                  <button id="chooseTapeDumpRecorderDirectory" class="btn btn-compact" type="button" aria-label="Browse for recording folder">Browse…</button>
+                </span>
+              </div>
+              <label>File suffix
+                <input id="tapeDumpRecorderSuffix" required />
+              </label>
+              <label>Append every (seconds)
+                <input id="tapeDumpRecorderInterval" type="number" min="1" max="2147483" step="1" required />
+              </label>
+            </div>
+            <button class="btn btn-compact" type="submit">Save recorder settings</button>
+          </fieldset>
+          <div id="tapeDumpRecorderStatus" class="status recorder-status" role="status"></div>
+        </form>
         <div id="dataSourceLifecycleControls" class="lifecycle-controls" hidden></div>
       </div>
     </section>
