@@ -17,15 +17,15 @@ test('TICK compares 0DTE and All in each display mode while retaining one underl
   const receiver = createTapeContractStore({ now, localZone: 'America/New_York' });
   const tape = [
     record('CALL', 'BUY', 2, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:01:00Z', expiration: '2026-07-07' }),
-    record('CALL', 'BUY', 5, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:02:00Z', expiration: '2026-07-08' }),
-    record('CALL', 'BUY', 11, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:03:00Z', expiration: '2026-07-07', condition_flag: 'SPREAD' })
+    record('CALL', 'BUY', 5, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:01:10Z', expiration: '2026-07-08' }),
+    record('CALL', 'BUY', 11, 100, { underlying: 'SPY', executed_at: '2026-07-08T00:01:20Z', expiration: '2026-07-07', condition_flag: 'SPREAD' })
   ];
   receiver.ingestEnvelope({ schema: SCHEMA, kind: 'tape', sentAt: now().toISOString(), records: tape });
   const compact = trimSnapshotForWidgets(receiver.drainSnapshot(), { widgets: [] });
   assert.equal(compact.tape.records[0].executionDate, '2026-07-07');
   assert.equal(compact.tape.records[0].flowDelta, undefined);
   const history = [
-    snapshot('2026-07-08T00:03:00Z', [record('CALL', 'BUY', 3, 100, { executionDate: '2026-07-07', expiration: '2026-07-07' })]),
+    snapshot('2026-07-08T00:00:00Z', [record('CALL', 'BUY', 3, 100, { executionDate: '2026-07-07', expiration: '2026-07-07' })]),
     { ...compact, px: 100 }
   ];
   for (const [flowDisplayMode, zeroDte, all] of [

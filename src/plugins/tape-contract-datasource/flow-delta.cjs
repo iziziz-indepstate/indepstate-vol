@@ -118,7 +118,7 @@ function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone,
   return records.map((record, index) => {
     const ms = executions[index];
     const execution = Number.isFinite(ms) ? localTime(ms) : null;
-    const analytics = execution ? { executionDate: execution.date } : {};
+    const analytics = execution ? { executionDate: execution.date, executionTimeMs: ms } : {};
     const root = String(record.underlying ?? '').trim().toUpperCase();
     if (root !== 'SPX' && root !== 'SPXW') return analytics;
     const { date, clock } = execution ?? received;

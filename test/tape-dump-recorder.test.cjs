@@ -45,6 +45,47 @@ test('applies new settings to incoming trades without moving buffered trades', a
   assert.deepEqual(second.history.flatMap((snapshot) => snapshot.tape.records.map((trade) => trade.trade_id_sequence)), ['save-as-second']);
 });
 
+test('live polls and the saved CSV use the same TICK strike window for an execution minute', async (t) => {
+  const directory = await fixture(t);
+  const recorder = createTapeDumpRecorder(recorderSettings({ enabled: true, suffix: 'spx-all' }, directory));
+  t.after(() => recorder.close());
+  let now = Date.parse(execution);
+  const store = createTapeContractStore({ onTapeAccepted: recorder.record, now: () => new Date(now) });
+  const { trimSnapshotForWidgets } = await import('../src/shared/snapshot-trim.mjs');
+  const { buildOptionFlowTickSeries, buildOptionFlowBalancedTickSeries } = await import('../src/shared/option-flow-tick-calculations.mjs');
+  const { buildFlowDeltaSeries } = await import('../src/shared/flow-delta-series.mjs');
+  const live = [];
+  for (let poll = 0; poll < 5; poll++) {
+    const spot = 6800 + poll * 50;
+    for (let strike = -3; strike <= 3; strike++) {
+      now += 1_000;
+      send(store, `${poll}:${strike}`, {
+        timestamp: new Date(now).toISOString(),
+        underlying_price: spot,
+        strike: spot + strike * 5,
+        size_contracts: strike === 0 ? 100 : 50,
+        call_put: 'CALL',
+        condition_flag: ''
+      });
+    }
+    live.push(trimSnapshotForWidgets(store.drainSnapshot(), { widgets: [] }));
+  }
+  await recorder.flush();
+  const { history, tradeCount } = await loadTapeDumpHistory({ directory, filter: 'spx-all', startDate: '2026-12-09' });
+  assert.equal(tradeCount, 35);
+  assert.equal(live.length, 5);
+  assert.equal(history.length, 1);
+  assert.equal(buildOptionFlowTickSeries(live, { strikeWindow: 'ALL' }).summary.totals.boughtCalls, 2000);
+  assert.equal(buildOptionFlowTickSeries(live, { strikeWindow: 3 }).summary.totals.boughtCalls, 400);
+  for (const flowDisplayMode of ['cumulative', 'linear', 'ma-1m']) {
+    const config = { strikeWindow: 3, flowDisplayMode };
+    assert.deepEqual(buildOptionFlowTickSeries(live, config), buildOptionFlowTickSeries(history, config));
+    assert.deepEqual(buildOptionFlowBalancedTickSeries(live, config), buildOptionFlowBalancedTickSeries(history, config));
+  }
+  assert.deepEqual(buildFlowDeltaSeries(live, 'all').points.map((point) => point.value),
+    buildFlowDeltaSeries(history, 'all').points.map((point) => point.value));
+});
+
 test('records independent of snapshot drains and splits a flush by local receipt date', async (t) => {
   const directory = await fixture(t);
   const settings = recorderSettings({ enabled: true, suffix: 'SPX-All' }, directory);

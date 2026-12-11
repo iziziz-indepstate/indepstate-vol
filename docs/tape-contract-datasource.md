@@ -86,7 +86,7 @@ Recording is off by default. An empty `directory` uses `Documents/IS-VOL/Data/Ta
 
 IS-VOL records incoming executions while the recorder is enabled, including when no Flow tab is open. It appends each trade to the file for its receipt date in the computer's local time zone and flushes buffered trades on normal exit. Trades without a resolvable execution timestamp or valid contract are skipped and logged. Stable trade IDs prevent repeat delivery from adding the same trade again to the same daily file after a restart.
 
-To view `2026-12-09-spx-all-flow.csv`, point [Local. Tape Dumps](local-tape-dumps.md) at the recording folder and enter `spx-all` in **SpotGamma filter**. **Trade date** filters the execution date in each row. Use a single writer per recording folder and suffix.
+To view `2026-12-09-spx-all-flow.csv`, point [Local. Tape Dumps](local-tape-dumps.md) at the recording folder and enter `spx-all` in **Flow Dump Suffix**. **Trade date** filters the execution date in each row. Use a single writer per recording folder and suffix.
 
 ### Snapshots and history
 
@@ -156,8 +156,8 @@ Counts must be whole numbers. Leading/trailing whitespace is ignored; `ALL` is c
 The widget control `Flow` selects display mode:
 
 - `Cum`: cumulative totals since the start of retained history
-- `Linear`: each point shows only its own snapshot increments, preserving chart history
-- `MA 1m`, `MA 3m`, `MA 5m`, `MA 15m`: trailing timestamp-window sums of per-snapshot tape increments
+- `Linear`: each point shows the tape increments for that execution minute
+- `MA 1m`, `MA 3m`, `MA 5m`, `MA 15m`: trailing timestamp-window sums of tape increments
 
 The display-only point-window controls trim rendered chart points after calculation:
 
@@ -166,10 +166,12 @@ The display-only point-window controls trim rendered chart points after calculat
 
 These controls do not change cumulative totals, MA windows, or tooltip metadata values for retained points.
 
-For each drained tape snapshot, the widget:
+Flow. TICK and Flow. Balanced TICK group timestamped trades by execution minute in both live and archive tabs. A minute uses the latest valid underlying price by execution time and the strikes observed in that minute. Prints with unresolved execution times continue to use their original live snapshot. Compare the same range of retained trades and widget settings when checking live totals against an archive.
 
-1. Reads ATM from `snapshot.px`, falling back to record-level `underlying_price`.
-2. Builds the sorted set of observed tape strikes in that snapshot.
+For each point, the widget:
+
+1. Reads the underlying price from the tape.
+2. Builds the sorted set of observed tape strikes for the point.
 3. Selects the observed strike nearest to ATM (the lower strike wins a tie), unless `ALL` is selected.
 4. Includes ATM and the configured count of observed strikes on both sides or only the signed side, or all strikes for `ALL`. Counts follow the sorted observed strikes, regardless of price gaps; insufficient strikes are used as available.
 5. Adds matching record `size_contracts` into the matching call/put and buy/sell cumulative bucket.

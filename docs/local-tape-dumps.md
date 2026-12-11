@@ -1,13 +1,13 @@
 # Local. Tape Dumps
 
-Use **Local. Tape Dumps** to view saved SpotGamma Tape trades in the dashboard's five Flow widgets. Each tab can use one saved SpotGamma filter and its own trade date range. Keep a second tab on [Tape Contract](tape-contract-datasource.md) to view live data alongside the archive.
+Use **Local. Tape Dumps** to view archived trades in the dashboard's five Flow widgets. Each tab can use one dump suffix and its own trade date range. Keep a second tab on [Tape Contract](tape-contract-datasource.md) to view live data alongside the archive.
 
 ## Set up an archive tab
 
 1. Add any **Flow.** widget to the tab and expand **Data**.
 2. Set **Flow data source** to **Local. Tape Dumps**. This applies to every Flow widget on the tab.
 3. In **Tape dumps folder**, enter the absolute path to the folder containing the export files. The SpotGamma Tape Dump skill normally writes them to the `x. Data` folder in the `indepstate` repository.
-4. In **SpotGamma filter**, enter the part of the filename between the capture date and `-flow.csv`. For `2026-12-11-weekly-50k-flow.csv`, enter `weekly-50k`, which is also the default. Another example is `spx-1dte-50k`.
+4. In **Flow Dump Suffix**, enter the part of the filename between the capture date and `-flow.csv`. For `2026-12-11-weekly-50k-flow.csv`, enter `weekly-50k`, which is also the default. Another example is `spx-1dte-50k`.
 5. Set **Trade date from** and **Trade date through**. Both dates are inclusive. Supply one bound to leave the other end open. Clear both fields to load the latest trade date available for the selected filter.
 
 The tab reloads its archive when you change the settings and restores those settings on restart. After copying more exports into the folder, use **Refresh once** to load them.

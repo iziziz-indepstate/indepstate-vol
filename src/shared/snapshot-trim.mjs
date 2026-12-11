@@ -477,6 +477,7 @@ function compactTapeContractSnapshot(snapshot) {
     delta: record?.delta ?? null,
     ...(record?.flowDelta ? { flowDelta: record.flowDelta } : {}),
     ...(record?.executionDate ? { executionDate: record.executionDate } : {}),
+    ...(Number.isFinite(record?.executionTimeMs) ? { executionTimeMs: record.executionTimeMs } : {}),
     gamma: record?.gamma ?? null,
     gamma_unit: record?.gamma_unit ?? 'per_point',
     executed_at: record?.executed_at ?? '',

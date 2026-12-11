@@ -60,6 +60,52 @@ function tapeRecords(snapshot) {
   return Array.isArray(snapshot?.tape?.records) ? snapshot.tape.records : [];
 }
 
+function tickObservations(history) {
+  const minutes = new Map();
+  const observations = [];
+  for (const snapshot of Array.isArray(history) ? history : []) {
+    if (snapshot?.provider !== 'tape-contract' || snapshot.gammaClock) continue;
+    const records = tapeRecords(snapshot);
+    const undated = [];
+    for (const record of records) {
+      const ms = record?.executionTimeMs ?? record?.flowDelta?.ms;
+      if (!Number.isFinite(ms)) {
+        undated.push(record);
+        continue;
+      }
+      const minute = Math.floor(ms / 60_000);
+      let point = minutes.get(minute);
+      if (!point) {
+        point = { records: [], ms, px: null, spotMs: -Infinity };
+        minutes.set(minute, point);
+      }
+      point.records.push(record);
+      point.ms = Math.max(point.ms, ms);
+      const price = toNumber(record.underlying_price);
+      if (price > 0 && (ms > point.spotMs || (ms === point.spotMs && price > point.px))) {
+        point.px = price;
+        point.spotMs = ms;
+      }
+    }
+    // Keep source snapshots for legacy trades whose execution time is unavailable.
+    if (undated.length || !records.length) {
+      observations.push({ records: undated, time: snapshot.time,
+        px: snapshotPx(snapshot, records), atmSource: snapshot.atmSource || null });
+    }
+  }
+  if (!minutes.size) return observations;
+  for (const point of minutes.values()) {
+    observations.push({
+      records: point.records,
+      time: new Date(point.ms).toISOString(),
+      px: point.px,
+      atmSource: { provider: 'tape.underlying_price',
+        warning: point.px == null ? 'No valid underlying_price in this execution minute.' : null }
+    });
+  }
+  return observations.sort((a, b) => timeMs(a.time) - timeMs(b.time));
+}
+
 function labelForTime(value) {
   const dt = new Date(value || 0);
   return Number.isNaN(dt.getTime()) ? String(value || '') : dt.toLocaleTimeString();
@@ -149,10 +195,7 @@ function calculateFlowPoints(history, config = {}, scope = 'all') {
   const groups = (scope === 'compare' ? ['0dte', 'all'] : [scope])
     .map((key) => ({ key, totals: emptySeriesValues(), meta: [] }));
 
-  for (const snapshot of Array.isArray(history) ? history : []) {
-    if (snapshot?.provider !== 'tape-contract' || snapshot?.gammaClock) continue;
-    const records = tapeRecords(snapshot);
-    const px = snapshotPx(snapshot, records);
+  for (const { records, time, px, atmSource } of tickObservations(history)) {
     const allowedStrikes = strikesAroundAtm(records, px, strikeWindow);
     const snapshotGroups = groups.map((group) => ({ group, increments: emptySeriesValues(), matchedRecords: 0 }));
 
@@ -168,13 +211,13 @@ function calculateFlowPoints(history, config = {}, scope = 'all') {
       }
     }
 
-    labels.push(labelForTime(snapshot.time));
+    labels.push(labelForTime(time));
     const context = {
-      timestamp: snapshot.time,
-      timeMs: timeMs(snapshot.time),
+      timestamp: time,
+      timeMs: timeMs(time),
       px,
       strikeWindow,
-      atmSource: snapshot.atmSource || null,
+      atmSource,
       allowedStrikes: Array.from(allowedStrikes),
       records: records.length
     };

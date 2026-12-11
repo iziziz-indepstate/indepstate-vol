@@ -108,7 +108,7 @@ function snapshotHistory(trades) {
 
 async function loadTapeDumpHistory({ directory, filter, startDate = '', endDate = '' } = {}) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('Enter an absolute path to the tape dumps folder');
-  if (typeof filter !== 'string' || !FILTER_SLUG.test(filter)) throw new Error('Enter a saved SpotGamma filter slug');
+  if (typeof filter !== 'string' || !FILTER_SLUG.test(filter)) throw new Error('Enter a valid Flow Dump Suffix');
   if ((startDate && !isDate(startDate)) || (endDate && !isDate(endDate)) || (startDate && endDate && startDate > endDate)) {
     throw new Error('Enter a valid trade date range');
   }
