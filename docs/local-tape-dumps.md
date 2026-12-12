@@ -1,6 +1,6 @@
 # Local. Tape Dumps
 
-Use **Local. Tape Dumps** to view archived trades in the dashboard's five Flow widgets. Each tab can use one dump suffix and its own trade date range. Keep a second tab on [Tape Contract](tape-contract-datasource.md) to view live data alongside the archive.
+Use **Local. Tape Dumps** to view archived trades in the dashboard's Flow widgets. Each tab can use one dump suffix and its own trade date range. Keep a second tab on [Tape Contract](tape-contract-datasource.md) to view live data alongside the archive.
 
 ## Set up an archive tab
 
@@ -16,11 +16,12 @@ The tab reloads its archive when you change the settings and restores those sett
 
 The source selects trades by the execution date in each CSV row. The date at the start of the filename identifies the capture. For example, a trade dated December 10 in `2026-12-11-weekly-50k-flow.csv` appears when December 10 is selected.
 
-Flow charts display the whole selected range. On a chart spanning multiple days, the horizontal axis shows dates and times, with dashed vertical lines at day boundaries. **Flow. Delta** uses New York time (ET). The other Flow widgets use the dashboard computer's local time. Where a widget offers a **Session** window, its calculation starts fresh at each session boundary.
+Flow charts use the whole selected range. Time series spanning multiple days show dates and times on the horizontal axis, with dashed vertical lines at day boundaries. **Flow. Delta** uses New York time (ET). Other time series use the dashboard computer's local time. Where a widget offers a **Session** window, its calculation starts fresh at each session boundary.
 
 | Widget | Archive behavior |
 | --- | --- |
 | Flow. TICK and Flow. Balanced TICK | Use the executed trades and the observed strikes in the selected filter. |
+| Flow. Tape | Combines traded contracts by strike, Call or Put, and BUY or SELL across the selected range. With 0DTE enabled, expiration must match the trade's execution date in New York. |
 | Flow. Delta | Uses signed USD delta for eligible SPX and SPXW trades in the regular session. Each session has its own cumulative series. |
 | Flow. Gamma Flow | Uses **Executed Gamma** from the saved trades. |
 | Flow. Gamma Imbalance | Shows **Raw B** from executed gamma. Revaluation and IV confirmation require historical quotes and calibrations and remain available through the live source. |

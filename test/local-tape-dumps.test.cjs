@@ -7,8 +7,9 @@ const { loadTapeDumpHistory } = require('../src/plugins/local-tape-dumps/main.cj
 
 const header = 'timestamp,timezone,underlying,expiration,strike,call_put,trade_price,size/contracts,premium,bid,ask,mid,underlying_price,aggressor/buy_sell,condition/flag,trade_id/sequence,complex_order_id,exchange,IV,delta,gamma,oi,tape_id';
 
-function trade(date, clock, id, { zone = 'Asia/Nicosia', expiration = date, delta = '1.2M', gamma = '-35K' } = {}) {
-  return `${date} ${clock},${zone},SPX,${expiration},"7,020",PUT,$40.8,15,$61K,40.8,40.9,40.85,"$7,033.3",SELL,"A, ""B""",${id},,CBOE,33.10%,${delta},${gamma},628,${id}`;
+function trade(date, clock, id, { zone = 'Asia/Nicosia', expiration = date, delta = '1.2M', gamma = '-35K',
+  cp = 'PUT', side = 'SELL', size = 15, strike = '7,020' } = {}) {
+  return `${date} ${clock},${zone},SPX,${expiration},"${strike}",${cp},$40.8,${size},$61K,40.8,40.9,40.85,"$7,033.3",${side},"A, ""B""",${id},,CBOE,33.10%,${delta},${gamma},628,${id}`;
 }
 
 async function archive(t, files) {
@@ -109,4 +110,67 @@ test('saves the Flow source per tab and keeps both source configurations on swit
   assert.equal(sourceForWidget(live, archive.widgets[0], getDefinition).providerKey, 'tape-contract');
   assert.equal(setTabFlowProvider(restored, 'tape-contract').source.providerConfig.pollSec, 12);
   assert.equal(setTabFlowProvider(restored, 'local-tape-dumps').source.providerConfig.filter, 'spx-1dte-50k');
+});
+
+test('Flow. Tape uses the selected archive range and keeps Call and Put balances separate', async (t) => {
+  const [first, second] = ['2026-12-09', '2026-12-10'];
+  const buyCall = trade(first, '16:41:11', 'buy-call', { cp: 'CALL', side: 'BUY', size: 120 });
+  const folder = await archive(t, {
+    '2026-12-10-weekly-50k-flow.csv': [header, buyCall].join('\n'),
+    '2026-12-11-weekly-50k-flow.csv': [
+      header, buyCall,
+      trade(second, '16:41:11', 'sell-call', { cp: 'CALL', size: 40 }),
+      trade(second, '16:42:11', 'buy-put', { side: 'BUY', size: 20 }),
+      trade(first, '16:42:11', 'sell-put', { size: 60 }),
+      trade(second, '16:43:11', 'later-expiry', { size: 20, expiration: '2026-12-11' }),
+      trade(second, '16:44:11', 'higher-strike', { strike: '7,030' })
+    ].join('\n')
+  });
+  const { getWidgetDefinition } = await import('../src/renderer/widgets/index.js');
+  const { normalizeTabDataSources, setTabFlowProvider, sourceForWidget } = await import('../src/shared/data-sources.mjs');
+  const widget = { type: 'flow-tape', config: {} };
+  const definition = getWidgetDefinition(widget.type);
+  const tab = { id: 'tab', widgets: [widget] };
+  normalizeTabDataSources(tab, getWidgetDefinition);
+  assert.equal(sourceForWidget(tab, widget, getWidgetDefinition).providerKey, 'tape-contract');
+  const { source } = setTabFlowProvider(tab, 'local-tape-dumps');
+  assert.equal(sourceForWidget(tab, widget, getWidgetDefinition), source);
+  Object.assign(source.providerConfig, folder, { startDate: first, endDate: second });
+  const { history } = await loadTapeDumpHistory(source.providerConfig);
+  const profile = definition.buildProfile(history, widget);
+  assert.equal(profile.maxVolume, 120);
+  assert.deepEqual(profile.rows.map((row) => row.strike), [7030, 7020]);
+  assert.deepEqual(profile.rows[1], {
+    strike: 7020,
+    call: { buy: 120, sell: 40, matched: 40, net: 80 },
+    put: { buy: 20, sell: 80, matched: 20, net: -60 }
+  });
+
+  const { trimSnapshotForWidgets } = await import('../src/shared/snapshot-trim.mjs');
+  const live = history.map(({ historical, ...snapshot }) => trimSnapshotForWidgets(snapshot, {
+    providerKey: 'tape-contract', widgets: [widget]
+  }));
+  assert.deepEqual(definition.buildProfile([...live, live[0]], widget), profile);
+  const { buildFlowTapeProfile } = await import('../src/shared/flow-tape-profile.mjs');
+  const liveZeroDte = buildFlowTapeProfile(live, { flowTapeZeroDte: true }, Date.parse('2026-12-11T00:30:00Z'));
+  assert.equal(liveZeroDte.rows[1].call.net, -40);
+  assert.equal(liveZeroDte.rows[1].put.net, 20);
+
+  widget.config = { flowTapeZeroDte: true, flowTapeMinStrike: 7020, flowTapeMaxStrike: 7020 };
+  const filtered = definition.buildProfile(history, widget);
+  assert.equal(filtered.rows.length, 1);
+  assert.equal(filtered.rows[0].put.net, -40);
+  assert.equal(definition.buildProfile(history, { config: { ...widget.config, flowTapeIgnoreRange: true } }).rows.length, 2);
+
+  source.providerConfig.startDate = second;
+  const { history: secondDay } = await loadTapeDumpHistory(source.providerConfig);
+  assert.equal(definition.buildProfile(secondDay, widget).rows[0].call.net, -40);
+
+  const host = { innerHTML: '' };
+  const chart = definition.createChart(host);
+  chart.update(profile);
+  assert.match(host.innerHTML, /Call BUY 120 contracts · Matched 40 · Net \+80/);
+  assert.match(host.innerHTML, /Put SELL 80 contracts · Matched 20 · Net -60/);
+  chart.update(definition.buildProfile([], widget));
+  assert.match(host.innerHTML, /No tape trades/);
 });

@@ -47,9 +47,10 @@ export async function ensureUPlotRuntime() {
 export function createWidgetCard(widget, definition, options = {}) {
   const card = document.createElement('article');
   card.className = 'widget-card';
-  if (definition?.heightUnits === 2) card.dataset.heightUnits = '2';
+  if ([2, 3].includes(definition?.heightUnits)) card.dataset.heightUnits = String(definition.heightUnits);
   if (definition?.gammaFlow) card.classList.add('widget-card-gamma');
   if (definition?.controls?.flowDeltaScope) card.classList.add('widget-card-flow-expiration');
+  if (definition?.controls?.flowTape) card.classList.add('widget-card-flow-tape');
   if (widget.collapsed) card.classList.add('widget-card-collapsed');
   if (definition?.mode === 'table' && definition?.wide !== false) card.classList.add('widget-card-wide');
   if (Number.isInteger(definition?.gridSpan) && definition.gridSpan > 1) {
@@ -86,6 +87,20 @@ export function createWidgetCard(widget, definition, options = {}) {
   const controls = Object.keys(controlsConfig).length || extensionControls
     ? `<div class="widget-controls widget-controls-inline">
         ${controlsConfig.gammaFlow ? gammaFlowControls(widget, controlsConfig.gammaAnalysis, options.archive) : ''}
+        ${controlsConfig.flowTape ? `<label class="widget-control widget-control-checkbox">
+          <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE}" ${widget.config?.flowTapeZeroDte === true ? 'checked' : ''} />
+          <span>0DTE</span>
+        </label>
+        <label class="widget-control">Min
+          <input type="number" step="any" min="0" aria-label="Minimum strike" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE}" value="${Number(widget.config?.flowTapeMinStrike) || ''}" />
+        </label>
+        <label class="widget-control">Max
+          <input type="number" step="any" min="0" aria-label="Maximum strike" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE}" value="${Number(widget.config?.flowTapeMaxStrike) || ''}" />
+        </label>
+        <label class="widget-control widget-control-checkbox">
+          <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE}" ${widget.config?.flowTapeIgnoreRange === true ? 'checked' : ''} />
+          <span>All strikes</span>
+        </label>` : ''}
         ${controlsConfig.flowDeltaScope ? `<label class="widget-control">Expiration
           <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
             <option value="all" ${!['0dte', 'compare'].includes(widget?.config?.flowDeltaScope) ? 'selected' : ''}>All</option>
@@ -183,7 +198,7 @@ export function createWidgetCard(widget, definition, options = {}) {
     </div>
     ${definition?.mode === 'table'
       ? `<div id="widget-body-${widget.id}" class="widget-body"></div>`
-      : `<div id="chart-${widget.id}" class="widget-chart-host" data-chart-runtime="${chartRuntimeForDefinition(definition)}"><canvas id="canvas-${widget.id}"></canvas></div>`
+      : `<div id="chart-${widget.id}" class="widget-chart-host" data-chart-runtime="${chartRuntimeForDefinition(definition)}">${definition.createChart ? '' : `<canvas id="canvas-${widget.id}"></canvas>`}</div>`
     }
   `;
 
@@ -806,6 +821,7 @@ export class UPlotWidgetChart {
 }
 
 export async function createWidgetChartForDefinition(host, definition, options = {}) {
+  if (definition.createChart) return definition.createChart(host);
   const runtime = chartRuntimeForDefinition(definition);
   if (runtime === 'uplot') {
     const UPlot = await ensureUPlotRuntime();

@@ -16,6 +16,10 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_DELTA_SCOPE: 'flowDeltaScope',
   FLOW_DELTA_VIEW: 'flowDeltaView',
   FLOW_DELTA_RTH_ONLY: 'flowDeltaRthOnly',
+  FLOW_TAPE_ZERO_DTE: 'flowTapeZeroDte',
+  FLOW_TAPE_MIN_STRIKE: 'flowTapeMinStrike',
+  FLOW_TAPE_MAX_STRIKE: 'flowTapeMaxStrike',
+  FLOW_TAPE_IGNORE_RANGE: 'flowTapeIgnoreRange',
   SHOW_UNDERLYING: 'showUnderlying',
   EXCLUDE_FLAGGED_TRADES: 'excludeFlaggedTrades',
   DISPLAY_POINT_OFFSET: 'displayPointOffset',
@@ -81,7 +85,15 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
 
     case WIDGET_PARAM_NAMES.SHOW_UNDERLYING:
     case WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES:
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE:
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE:
       return rawValue === true || rawValue === 'true';
+
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE:
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE: {
+      const strike = Number(str);
+      return Number.isFinite(strike) && strike > 0 ? strike : '';
+    }
 
     case WIDGET_PARAM_NAMES.MIRROR_X:
       return Boolean(rawValue);
@@ -111,6 +123,10 @@ export function shouldRefreshOnWidgetParamChange(paramName) {
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY
+    || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE
+    || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE
+    || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE
+    || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE
     || paramName === WIDGET_PARAM_NAMES.DISPLAY_POINT_OFFSET
     || paramName === WIDGET_PARAM_NAMES.DISPLAY_POINT_LIMIT
     || paramName === WIDGET_PARAM_NAMES.EXPIRATION

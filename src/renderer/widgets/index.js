@@ -27,6 +27,7 @@ import { skewOverviewWidget } from './skew-overview-widget.js';
 import { ivDynamicsWidget } from './iv-dynamics-widget.js';
 import { optionFlowBalancedTickWidget, optionFlowTickWidget } from './option-flow-tick-widget.js';
 import { flowDeltaWidget } from './flow-delta-widget.js';
+import { flowTapeWidget } from './flow-tape-widget.js';
 import { gammaFlowWidget, gammaImbalanceWidget } from './gamma-flow-widget.js';
 import { theBlockWidgets } from './theblock-widgets.js';
 import { appPluginWidgets } from '../../plugins/index.js';
@@ -48,6 +49,7 @@ export const widgetDefinitions = [
   optionFlowTickWidget,
   optionFlowBalancedTickWidget,
   flowDeltaWidget,
+  flowTapeWidget,
   gammaFlowWidget,
   gammaImbalanceWidget,
   atmSkewWidget,

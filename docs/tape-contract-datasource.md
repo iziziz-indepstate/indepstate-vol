@@ -202,6 +202,12 @@ The widget controls `ATM`, `Flow`, `From`, and `Last` match `Flow. TICK`. In Lin
 
 Tooltips and runtime chart data include the same per-point metadata as `Flow. TICK`, plus cumulative and displayed `balances` for the rendered lines.
 
+## Flow. Tape Widget
+
+`Flow. Tape` plots traded contracts by strike, with one row for Calls and one for Puts. SELL volume extends left and BUY volume extends right. The hatched area shows the volume common to both sides. Hover over a bar to see its total volume, matched volume and net contracts (BUY minus SELL).
+
+Use **Min** and **Max** to limit the displayed strikes. **All strikes** temporarily ignores both bounds. The live **0DTE** filter includes contracts expiring on the current New York date. The live profile uses retained Tape Contract history. [Local. Tape Dumps](local-tape-dumps.md) builds the same profile from archived trades in the tab's selected range.
+
 ## Flow. Delta Widget
 
 `Flow. Delta` sums the signed USD deltas published by SpotGamma for SPX and SPXW. **All** includes all received strikes and expirations and is the default. **0DTE** includes only trades whose expiration matches their execution date in New York. **0DTE + All** compares both on the same timeline and USD scale. In comparison mode, the All series uses dashed, partially transparent lines. Changing modes rebuilds the line from that session's first available trade.

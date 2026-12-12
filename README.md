@@ -58,6 +58,7 @@ TradingView session cookies can be configured in `Documents/IS-VOL/config.json`,
 - **Flow. TICK**: four-line option-flow chart for bought/sold calls and puts from `tape-contract` snapshots, filtered by observed strikes around tape `underlying_price`, with cumulative/trailing MA modes and display-only point window controls. Details: [Tape Contract Datasource](docs/tape-contract-datasource.md).
 - **Flow. Balanced TICK**: four-line option-flow balance chart for calls, puts, directional balance (`Calls balance - Puts balance`), and imbalance ratio over the same ATM strike window as `Flow. TICK`, with cumulative/trailing MA modes and display-only point window controls. Details: [Tape Contract Datasource](docs/tape-contract-datasource.md).
 - **Flow. Delta** shows cumulative signed SpotGamma delta in USD for SPX/SPXW, with All and 0DTE modes and a session coverage status. [Tape Contract Datasource](docs/tape-contract-datasource.md#flow-delta-widget)
+- **Flow. Tape** shows BUY, SELL and net traded contracts by strike for Calls and Puts using live or archived tape. [Tape Contract Datasource](docs/tape-contract-datasource.md#flow-tape-widget)
 
 Tabs support multiple providers with automatic widget routing and separate source settings. See [Multiple data sources](docs/multiple-data-sources.md).
 

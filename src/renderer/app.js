@@ -1868,6 +1868,11 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
   const { history, latest, publishChartRuntime } = context;
   if (widget?.collapsed || mode === 'table' || !chart) return;
 
+  if (mode === 'strike-profile') {
+    chart.update(definition.buildProfile(history, widget));
+    return;
+  }
+
   if (mode === 'snapshot-series' && typeof definition.buildSnapshotSeries === 'function') {
     const historicalComparisons = collectHistoricalComparisons(history, widget);
 

@@ -34,7 +34,11 @@ const executionDayFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
 });
 
-function isZeroDte(record) {
+export function newYorkDate(ms) {
+  return executionDayFormat.format(ms);
+}
+
+export function isZeroDte(record) {
   let date = record.executionDate;
   if (!date && Number.isFinite(record.flowDelta?.ms)) date = record.flowDelta.date;
   if (!date) {
@@ -42,7 +46,7 @@ function isZeroDte(record) {
       if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(raw || '')) continue;
       const ms = Date.parse(raw);
       if (!Number.isFinite(ms)) continue;
-      date = executionDayFormat.format(ms);
+      date = newYorkDate(ms);
       break;
     }
   }
