@@ -206,6 +206,8 @@ Tooltips and runtime chart data include the same per-point metadata as `Flow. TI
 
 `Flow. Tape` plots traded contracts by strike, with one row for Calls and one for Puts. SELL volume extends left and BUY volume extends right. The hatched area shows the volume common to both sides. Hover over a bar to see its total volume, matched volume and net contracts (BUY minus SELL).
 
+Use **NET** to plot only BUY minus SELL for each Call and Put at each strike. Positive balances extend right and negative balances extend left. A zero balance has no bar. **Gross** shows both sides and their overlap.
+
 Use **Min** and **Max** to limit the displayed strikes. **All strikes** temporarily ignores both bounds. The live **0DTE** filter includes contracts expiring on the current New York date. The live profile uses retained Tape Contract history. [Local. Tape Dumps](local-tape-dumps.md) builds the same profile from archived trades in the tab's selected range.
 
 ## Flow. Delta Widget

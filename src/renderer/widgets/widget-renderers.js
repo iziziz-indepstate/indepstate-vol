@@ -87,7 +87,13 @@ export function createWidgetCard(widget, definition, options = {}) {
   const controls = Object.keys(controlsConfig).length || extensionControls
     ? `<div class="widget-controls widget-controls-inline">
         ${controlsConfig.gammaFlow ? gammaFlowControls(widget, controlsConfig.gammaAnalysis, options.archive) : ''}
-        ${controlsConfig.flowTape ? `<label class="widget-control widget-control-checkbox">
+        ${controlsConfig.flowTape ? `<label class="widget-control">View
+          <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY}">
+            <option value="gross" ${widget.config?.flowTapeDisplay !== 'net' ? 'selected' : ''}>Gross</option>
+            <option value="net" ${widget.config?.flowTapeDisplay === 'net' ? 'selected' : ''}>NET</option>
+          </select>
+        </label>
+        <label class="widget-control widget-control-checkbox">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE}" ${widget.config?.flowTapeZeroDte === true ? 'checked' : ''} />
           <span>0DTE</span>
         </label>

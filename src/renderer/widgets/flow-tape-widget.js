@@ -8,18 +8,22 @@ const optionTypes = [
 ];
 const sides = ['sell', 'buy'];
 
-function renderLane(strike, type, volume, maxVolume) {
+function renderLane(strike, type, volume, maxVolume, netMode) {
+  const netValue = volume?.net ?? 0;
+  const net = `${netValue > 0 ? '+' : ''}${contracts.format(netValue)}`;
   const bars = sides.map((side) => {
-    const total = volume?.[side] ?? 0;
-    if (!total) return '<div class="flow-tape-half"></div>';
+    const total = netMode ? netValue * (side === 'sell' ? -1 : 1) : volume?.[side] ?? 0;
+    if (total <= 0) return '<div class="flow-tape-half"></div>';
     const width = 80 * total / maxVolume;
-    const matchedWidth = 100 * volume.matched / total;
-    const net = `${volume.net > 0 ? '+' : ''}${contracts.format(volume.net)}`;
-    const detail = `${contracts.format(strike)} ${type.label} ${side.toUpperCase()} ${contracts.format(total)} contracts · Matched ${contracts.format(volume.matched)} · Net ${net}`;
+    const matched = netMode ? 0 : volume.matched;
+    const matchedWidth = 100 * matched / total;
+    const name = `${contracts.format(strike)} ${type.label}`;
+    const detail = netMode ? `${name} NET ${net} contracts`
+      : `${name} ${side.toUpperCase()} ${contracts.format(total)} contracts · Matched ${contracts.format(matched)} · Net ${net}`;
     const label = total >= 1000 ? compactContracts.format(total) : contracts.format(total);
     return `<div class="flow-tape-half" style="--volume-width:${width}%">
-      <div class="flow-tape-bar${volume.matched === total ? ' flow-tape-bar-matched' : ''}" tabindex="0" role="img" aria-label="${detail}" title="${detail}" style="--matched-width:${matchedWidth}%">
-        <span class="flow-tape-matched"></span>
+      <div class="flow-tape-bar${matched === total ? ' flow-tape-bar-matched' : ''}" tabindex="0" role="img" aria-label="${detail}" title="${detail}" style="--matched-width:${matchedWidth}%">
+        ${matched > 0 ? '<span class="flow-tape-matched"></span>' : ''}
       </div>
       <span class="flow-tape-volume" aria-hidden="true">${label}</span>
     </div>`;
@@ -31,29 +35,33 @@ function createChart(host) {
   let markup;
   return {
     data: { labels: [], datasets: [] },
-    update({ rows, maxVolume }) {
+    update({ rows: profileRows, maxVolume: grossMax, netMode }) {
+      const rows = netMode ? profileRows.filter(({ call, put }) => call?.net || put?.net) : profileRows;
+      const maxVolume = netMode ? rows.reduce((max, { call, put }) =>
+        Math.max(max, Math.abs(call?.net ?? 0), Math.abs(put?.net ?? 0)), 0) : grossMax;
+      const fields = netMode ? ['net'] : sides;
       this.data.labels = rows.map(({ strike }) => String(strike));
-      this.data.datasets = optionTypes.flatMap(({ key, label, color }) => sides.map((side) => ({
-        label: `${label} ${side.toUpperCase()}`,
+      this.data.datasets = optionTypes.flatMap(({ key, label, color }) => fields.map((field) => ({
+        label: `${label} ${field.toUpperCase()}`,
         borderColor: color,
-        data: rows.map((row) => row[key] ? row[key][side] * (side === 'sell' ? -1 : 1) : null),
+        data: rows.map((row) => row[key] ? row[key][field] * (field === 'sell' ? -1 : 1) : null),
         pointMeta: rows.map((row) => row[key])
       })));
 
       const next = rows.length ? `
         <div class="flow-tape-header">
-          <div class="flow-tape-legend"><span>Contracts</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span><span class="flow-tape-legend-matched">Matched</span></div>
+          <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}</div>
           <div class="flow-tape-axis"><span>Strike</span><span>SELL</span><span>BUY</span></div>
         </div>
         <div class="flow-tape-strikes" role="region" aria-label="Strike profile" style="--strike-count:${rows.length}">
           ${rows.map(({ strike, call, put }) => `<div class="flow-tape-row">
             <span class="flow-tape-strike">${contracts.format(strike)}</span>
             <div class="flow-tape-lanes">
-              ${renderLane(strike, optionTypes[0], call, maxVolume)}
-              ${renderLane(strike, optionTypes[1], put, maxVolume)}
+              ${renderLane(strike, optionTypes[0], call, maxVolume, netMode)}
+              ${renderLane(strike, optionTypes[1], put, maxVolume, netMode)}
             </div>
           </div>`).join('')}
-        </div>` : '<p class="flow-tape-empty">No tape trades in the selected range.</p>';
+        </div>` : `<p class="flow-tape-empty">${profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.</p>`;
       if (next === markup) return;
       markup = next;
       host.innerHTML = next;
@@ -74,7 +82,12 @@ export const flowTapeWidget = {
   heightUnits: 3,
   requiresHistory: true,
   controls: { flowTape: true },
-  defaultConfig: { flowTapeZeroDte: false, flowTapeMinStrike: '', flowTapeMaxStrike: '', flowTapeIgnoreRange: false },
-  buildProfile: (history, widget) => buildFlowTapeProfile(history, widget?.config),
+  defaultConfig: {
+    flowTapeDisplay: 'gross', flowTapeZeroDte: false, flowTapeMinStrike: '', flowTapeMaxStrike: '', flowTapeIgnoreRange: false
+  },
+  buildProfile: (history, widget) => ({
+    ...buildFlowTapeProfile(history, widget?.config),
+    netMode: widget?.config?.flowTapeDisplay === 'net'
+  }),
   createChart
 };

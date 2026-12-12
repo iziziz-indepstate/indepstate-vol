@@ -171,6 +171,25 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
   chart.update(profile);
   assert.match(host.innerHTML, /Call BUY 120 contracts · Matched 40 · Net \+80/);
   assert.match(host.innerHTML, /Put SELL 80 contracts · Matched 20 · Net -60/);
+
+  const netWidget = { config: { flowTapeDisplay: 'net' } };
+  const netProfile = definition.buildProfile(history, netWidget);
+  assert.deepEqual(definition.buildProfile([...live, live[0]], netWidget), netProfile);
+  chart.update(netProfile);
+  assert.match(host.innerHTML, /Call NET \+80 contracts/);
+  assert.match(host.innerHTML, /Put NET -60 contracts/);
+  assert.doesNotMatch(host.innerHTML, /class="flow-tape-(matched|legend-matched)"/);
+  assert.equal((host.innerHTML.match(/class="flow-tape-bar"/g) ?? []).length, 3);
+  assert.deepEqual(chart.data.datasets.map(({ label, data }) => ({ label, data })), [
+    { label: 'Call NET', data: [null, 80] },
+    { label: 'Put NET', data: [-15, -60] }
+  ]);
+  const buy = { strike: 7020, call_put: 'CALL', size_contracts: 120, aggressor_buy_sell: 'BUY' };
+  const sell = { ...buy, aggressor_buy_sell: 'SELL' };
+  chart.update(definition.buildProfile([{ provider: 'tape-contract', tape: { records: [buy, sell] } }], netWidget));
+  assert.deepEqual(chart.data.labels, []);
+  assert.match(host.innerHTML, /No net volume/);
+
   chart.update(definition.buildProfile([], widget));
   assert.match(host.innerHTML, /No tape trades/);
 });
