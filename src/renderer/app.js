@@ -773,11 +773,16 @@ function readFormToTab(tab) {
 
 function renderTabs() {
   const tabsRoot = $('tabs');
+  const scrollLeft = tabsRoot.scrollLeft;
+  const previousActiveTabId = tabsRoot.querySelector('.tab.active')?.dataset.tabId;
   tabsRoot.innerHTML = '';
+  let activeTabItem;
 
   for (const tab of state.tabs) {
     const item = document.createElement('div');
-    item.className = `tab ${tab.id === state.activeTabId ? 'active' : ''}`;
+    const isActive = tab.id === state.activeTabId;
+    item.className = isActive ? 'tab active' : 'tab';
+    if (isActive) activeTabItem = item;
     item.draggable = true;
     item.dataset.tabId = tab.id;
 
@@ -839,6 +844,17 @@ function renderTabs() {
 
     item.appendChild(btn);
     tabsRoot.appendChild(item);
+  }
+
+  tabsRoot.scrollLeft = scrollLeft;
+  if (activeTabItem && previousActiveTabId !== state.activeTabId) {
+    const viewport = tabsRoot.getBoundingClientRect();
+    const active = activeTabItem.getBoundingClientRect();
+    if (active.left < viewport.left) {
+      tabsRoot.scrollLeft += active.left - viewport.left;
+    } else if (active.right > viewport.right) {
+      tabsRoot.scrollLeft += active.right - viewport.right;
+    }
   }
 }
 
@@ -2685,6 +2701,16 @@ function bindEvents() {
   $('stopBtn').addEventListener('click', stop);
   $('refreshBtn').addEventListener('click', refreshActiveTabOnce);
   $('clearSnapshotBtn').addEventListener('click', clearActiveTabSnapshot);
+  const tabsRoot = $('tabs');
+  tabsRoot.addEventListener('wheel', (evt) => {
+    if (evt.ctrlKey || evt.shiftKey || !evt.deltaY || evt.deltaX) return;
+    if (tabsRoot.scrollWidth <= tabsRoot.clientWidth) return;
+
+    const unit = evt.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+      : evt.deltaMode === WheelEvent.DOM_DELTA_PAGE ? tabsRoot.clientWidth : 1;
+    evt.preventDefault();
+    tabsRoot.scrollLeft += evt.deltaY * unit;
+  }, { passive: false });
   $('addTabBtn').addEventListener('click', addTab);
   $('addWidgetBtn').addEventListener('click', () => addWidget($('widgetTypeSelect').value));
   $('toggleConfigBtn').addEventListener('click', () => {

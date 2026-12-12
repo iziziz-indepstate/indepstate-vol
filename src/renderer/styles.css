@@ -80,16 +80,24 @@ body {
   display: flex;
   gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
+}
+
+.tabs-toolbar > :not(.tabs) {
+  flex: none;
+  white-space: nowrap;
 }
 
 .tabs {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tab {
+  flex: none;
+  white-space: nowrap;
   padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -166,7 +174,8 @@ body {
 
 .widget-add-inline select {
   width: auto;
-  min-width: 170px;
+  min-width: min(170px, 24vw);
+  max-width: 24vw;
   background: rgba(15, 17, 22, 0.95);
   color: var(--text);
 }
