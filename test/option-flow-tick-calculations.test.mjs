@@ -28,23 +28,25 @@ test('TICK compares 0DTE and All in each display mode while retaining one underl
     snapshot('2026-07-08T00:00:00Z', [record('CALL', 'BUY', 3, 100, { executionDate: '2026-07-07', expiration: '2026-07-07' })]),
     { ...compact, px: 100 }
   ];
-  for (const [flowDisplayMode, zeroDte, all] of [
-    ['cumulative', [3, 5], [3, 10]],
-    ['linear', [3, 2], [3, 7]],
-    ['ma-1m', [3, 2], [3, 7]]
+  for (const [flowDisplayMode, zeroDte, remaining, all] of [
+    ['cumulative', [3, 5], [0, 5], [3, 10]],
+    ['linear', [3, 2], [0, 5], [3, 7]],
+    ['ma-1m', [3, 2], [0, 5], [3, 7]]
   ]) {
     const config = { strikeWindow: 'ALL', excludeFlaggedTrades: true, flowDisplayMode, flowDeltaScope: 'compare', showUnderlying: true };
     const chart = optionFlowTickWidget.buildTimeSeries(history, { config });
     const zeroLine = chart.datasets.find((d) => d.seriesKey === '0dte-boughtCalls');
     const allLine = chart.datasets.find((d) => d.seriesKey === 'all-boughtCalls');
     assert.deepEqual(zeroLine.data, zeroDte);
-    assert.deepEqual(allLine.data, all);
+    assert.deepEqual(allLine.data, remaining);
     assert.equal(zeroLine.borderDash, undefined);
     assert.deepEqual(allLine.borderDash, [4, 4]);
     assert.equal(allLine.borderColor, '#22c55e99');
     assert.equal(allLine.drawOrder, -1);
     assert.equal(chart.datasets.filter((d) => d.seriesKey === 'underlying').length, 1);
-    assert.ok(allLine.tooltipFormatter({ dataset: allLine, dataIndex: 1 }).includes('Increment: 7'));
+    const tooltip = allLine.tooltipFormatter({ dataset: allLine, dataIndex: 1 });
+    assert.ok(tooltip.includes('Increment: 5'));
+    assert.ok(tooltip.includes('Matched records: 1 / 3'));
     assert.deepEqual(buildOptionFlowTickSeries(history, { ...config, flowDeltaScope: '0dte' }).datasets[0].data, zeroDte);
     assert.deepEqual(buildOptionFlowTickSeries(history, { ...config, flowDeltaScope: 'all' }).datasets[0].data, all);
     assert.deepEqual(buildOptionFlowBalancedTickSeries(history, config).datasets[0].data, all);
@@ -80,6 +82,23 @@ test('flag filtering recalculates both TICK widgets across display modes and pre
   assert.equal(point.px, 105);
   assert.deepEqual(point.allowedStrikes, [105]);
   assert.equal(point.matchedRecords, 0);
+});
+
+test('Flow. TICK reports the skipped share only above 10% of in-scope trades', () => {
+  const zeroDte = { executionDate: '2026-07-07', expiration: '2026-07-07' };
+  const records = [
+    ...Array.from({ length: 9 }, () => record('CALL', 'BUY', 1, 100, zeroDte)),
+    record('CALL', 'BUY', 0, 100, zeroDte),
+    record('CALL', 'BUY', 0, 105, zeroDte),
+    record('CALL', 'BUY', 0, 100, { ...zeroDte, condition_flag: 'SPREAD' }),
+    record('CALL', 'BUY', 0, 100, { ...zeroDte, expiration: '2026-07-08' })
+  ];
+  const history = [snapshot('2026-07-07T14:00:00Z', records)];
+  const config = { strikeWindow: 0, excludeFlaggedTrades: true, flowDeltaScope: '0dte' };
+  const plot = () => optionFlowTickWidget.buildTimeSeries(history, { config });
+  assert.equal(plot().chartOptions.skippedTradesSummary, '');
+  records.push(record('CALL', 'BUY', 1, null, zeroDte));
+  assert.equal(plot().chartOptions.skippedTradesSummary, 'Skipped trades 2 (18.18%)');
 });
 
 test('both widget cards restore signed and ALL values into a text ATM control', () => {

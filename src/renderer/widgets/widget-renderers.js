@@ -783,7 +783,8 @@ export class UPlotWidgetChart {
     this._chartTitle.hidden = !this.definition.volPoints;
     this._chartTitle.textContent = this.definition.volPoints
       ? [this.options.plugins?.title?.text, this.options.skewStatus].filter(Boolean).join(' · ') : '';
-    const summary = this.options.flowDeltaSummary || (this.options.gammaDebug ? this.options.gammaSummary : '');
+    const summary = this.options.flowDeltaSummary || this.options.skippedTradesSummary
+      || (this.options.gammaDebug ? this.options.gammaSummary : '');
     this._summary.hidden = !summary;
     this._summary.textContent = summary || '';
     this._renderLegend();

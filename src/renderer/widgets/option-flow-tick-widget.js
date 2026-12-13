@@ -1,4 +1,4 @@
-import { withUnderlying } from './option-flow-chart.js';
+import { formatSkippedTrades, withUnderlying } from './option-flow-chart.js';
 import {
   buildOptionFlowBalancedTickSeries,
   buildOptionFlowTickSeries
@@ -128,9 +128,13 @@ export const optionFlowTickWidget = {
   },
   buildTimeSeries: (history, widget) => {
     const cfg = { ...optionFlowTickWidget.defaultConfig, ...(widget?.config || {}) };
-    const series = applyDisplayPointWindow(buildOptionFlowTickSeries(history, cfg), cfg);
+    const flow = buildOptionFlowTickSeries(history, cfg);
+    const series = applyDisplayPointWindow(flow, cfg);
+    const skippedTradesSummary = formatSkippedTrades(flow.summary.rejected, flow.summary.trades);
     return withUnderlying({
       labels: series.labels,
+      title: skippedTradesSummary,
+      chartOptions: { skippedTradesSummary },
       datasets: series.datasets.map((dataset) => ({
         ...dataset,
         borderWidth: 1,

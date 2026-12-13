@@ -139,9 +139,9 @@ It renders four cumulative lines:
 - `Bought puts`
 - `Sold puts`
 
-The metric is `size_contracts`. Rows with invalid or missing `strike`, `size_contracts`, `call_put`, or `aggressor_buy_sell` are ignored.
+The metric is `size_contracts`. Rows with invalid or missing `strike`, `size_contracts`, `call_put`, or `aggressor_buy_sell` are ignored. When those rows exceed 10% of trades in scope, **Skipped trades** shows their count and percentage.
 
-The **Expiration** control offers **All** (default), **0DTE**, and **0DTE + All**. 0DTE includes trades whose expiration matches their execution date in New York. Comparison mode uses solid 0DTE lines and dashed, partially transparent All lines. Both use the same observed strike window and display mode.
+The **Expiration** control offers **All** (default), **0DTE**, and **0DTE + All**. 0DTE includes trades whose expiration matches their execution date in New York. Comparison mode uses solid 0DTE lines and dashed, partially transparent All lines that exclude 0DTE trades. Both use the same observed strike window and display mode.
 
 The widget control `ATM` accepts `3 / +3 / -5 / ALL`. Default is `3`:
 
@@ -212,13 +212,15 @@ Use **Min** and **Max** to limit the displayed strikes. **All strikes** temporar
 
 ## Flow. Delta Widget
 
-`Flow. Delta` sums the signed USD deltas published by SpotGamma for SPX and SPXW. **All** includes all received strikes and expirations and is the default. **0DTE** includes only trades whose expiration matches their execution date in New York. **0DTE + All** compares both on the same timeline and USD scale. In comparison mode, the All series uses dashed, partially transparent lines. Changing modes rebuilds the line from that session's first available trade.
+`Flow. Delta` sums the signed USD deltas published by SpotGamma for SPX and SPXW. **All** includes all received strikes and expirations and is the default. **0DTE** includes only trades whose expiration matches their execution date in New York. **0DTE + All** compares 0DTE trades with the remaining trades on the same timeline and USD scale. The All series in comparison mode uses dashed, partially transparent lines. Changing modes rebuilds the line from that session's first available trade.
 
 The **View** control switches between **Total** (the default) and **Put / Call**. Split mode shows blue puts and orange calls on the same USD scale. Trades without an option type contribute to Total. The widget reports how many are omitted in split mode.
 
 The receiver accepts SpotGamma amounts with currency notation or K, M and B suffixes. Producers can also send a numeric `signed_delta_usd` or set `delta_unit` to `usd` for a numeric `delta`. The contribution already reflects trade direction and size. For dated replay, supply a dated `executed_at` or `timestamp`. A live time-only timestamp uses the sender's local date when it agrees with the receipt date. The legacy SpotGamma publisher can label browser-local times as New York. IS-VOL uses the machine's time zone for that batch when a recent print is in the future in New York and is consistent with the local clock.
 
 **RTH Only** is enabled by default and uses regular New York trading hours with the SPXW expiration cutoff and the standard early closes. Turn it off to include trades at every hour available in the source. Live mode uses the latest eligible New York date in retained history. Archive totals restart on each New York date. Each plotted point is the running total at the last eligible trade of its minute.
+
+**Skipped trades** shows the count and percentage of trades with unusable execution times or delta amounts when they exceed 10% of trades in scope.
 
 Clearing the source clears this widget. When `keepPoints` drops old snapshots, their trades drop out of the running total as well. The widget reads the same live history as other tape widgets, so a separate delta journal cannot restore old data after a reset or restart.
 

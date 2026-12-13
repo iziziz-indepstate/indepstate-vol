@@ -3,6 +3,7 @@ export function buildFlowDeltaSeries(history, scope, { rthOnly = true } = {}) {
   const points = [];
   const archive = history.some((snapshot) => snapshot?.historical === true);
   let date = '';
+  let trades = 0;
   let rejected = 0;
   let unclassified = 0;
   let firstClassified = Infinity;
@@ -27,12 +28,13 @@ export function buildFlowDeltaSeries(history, scope, { rthOnly = true } = {}) {
       if (!event?.date || event.date < date || (rthOnly && event.rth === false)) continue;
       if (event.date > date) {
         if (archive) appendSession();
-        else { rejected = 0; unclassified = 0; }
+        else { trades = 0; rejected = 0; unclassified = 0; }
         date = event.date;
         minutes.clear();
         firstClassified = Infinity;
       }
       if (scope === '0dte' && !event.zeroDte) continue;
+      trades += 1;
       if (!Number.isFinite(event.ms) || !Number.isFinite(event.amount)) {
         rejected += 1;
         continue;
@@ -40,12 +42,14 @@ export function buildFlowDeltaSeries(history, scope, { rthOnly = true } = {}) {
       const minute = Math.floor(event.ms / 60_000);
       const point = minutes.get(minute) ?? { ms: event.ms, value: 0 };
       point.ms = Math.max(point.ms, event.ms);
-      point.value += event.amount;
+      // Keep all execution minutes on the comparison timeline while excluding 0DTE from All.
+      const amount = scope === 'compare' && event.zeroDte ? 0 : event.amount;
+      point.value += amount;
       const type = trade.call_put;
       if (type === 'PUT' || type === 'P' || type === 'CALL' || type === 'C') {
         firstClassified = Math.min(firstClassified, event.ms);
         const key = type === 'PUT' || type === 'P' ? 'put' : 'call';
-        point[key] = (point[key] ?? 0) + event.amount;
+        point[key] = (point[key] ?? 0) + amount;
       } else {
         unclassified += 1;
       }
@@ -54,5 +58,5 @@ export function buildFlowDeltaSeries(history, scope, { rthOnly = true } = {}) {
   }
 
   appendSession();
-  return { points, rejected, unclassified };
+  return { points, trades, rejected, unclassified };
 }

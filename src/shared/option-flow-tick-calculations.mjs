@@ -147,13 +147,9 @@ function snapshotPx(snapshot, records) {
     .find((value) => Number.isFinite(value) && value > 0) ?? null;
 }
 
-function recordBucket(record, allowedStrikes) {
-  const size = toNumber(record?.size_contracts);
-  const strike = toNumber(record?.strike);
+function recordBucket(record) {
   const type = String(record?.call_put || '').trim().toUpperCase();
   const side = String(record?.aggressor_buy_sell || '').trim().toUpperCase();
-  if (!Number.isFinite(strike) || !Number.isFinite(size) || size <= 0) return null;
-  if (!allowedStrikes.has(strike)) return null;
   return SERIES.find((series) => series.type === type && series.side === side)?.key || null;
 }
 
@@ -198,6 +194,8 @@ function calculateFlowPoints(history, config = {}, scope = 'all') {
   const labels = [];
   const groups = (scope === 'compare' ? ['0dte', 'all'] : [scope])
     .map((key) => ({ key, totals: emptySeriesValues(), meta: [] }));
+  let trades = 0;
+  let rejected = 0;
 
   for (const { records, time, px, atmSource } of tickObservations(history)) {
     const allowedStrikes = strikesAroundAtm(records, px, strikeWindow);
@@ -205,11 +203,19 @@ function calculateFlowPoints(history, config = {}, scope = 'all') {
 
     for (const record of records) {
       if (config.excludeFlaggedTrades === true && String(record?.condition_flag ?? '').trim()) continue;
-      const bucket = recordBucket(record, allowedStrikes);
-      if (!bucket) continue;
-      const size = toNumber(record.size_contracts);
+      const strike = toNumber(record?.strike);
+      if (strike !== null && !allowedStrikes.has(strike)) continue;
+      const key = scope !== 'all' && record && isZeroDte(record) ? '0dte' : 'all';
+      if (scope === '0dte' && key !== '0dte') continue;
+      trades += 1;
+      const bucket = recordBucket(record);
+      const size = toNumber(record?.size_contracts);
+      if (strike === null || !bucket || size === null || size <= 0) {
+        rejected += 1;
+        continue;
+      }
       for (const entry of snapshotGroups) {
-        if (entry.group.key === '0dte' && !isZeroDte(record)) continue;
+        if (entry.group.key !== key) continue;
         entry.increments[bucket] += size;
         entry.matchedRecords += 1;
       }
@@ -235,7 +241,7 @@ function calculateFlowPoints(history, config = {}, scope = 'all') {
     }
   }
 
-  return { labels, groups, strikeWindow };
+  return { labels, groups, strikeWindow, trades, rejected };
 }
 
 function applyFlowDisplayMode(meta, config = {}) {
@@ -275,7 +281,7 @@ function applyFlowDisplayMode(meta, config = {}) {
 export function buildOptionFlowTickSeries(history, config = {}) {
   const scope = config.flowDeltaScope === '0dte' || config.flowDeltaScope === 'compare' ? config.flowDeltaScope : 'all';
   const compare = scope === 'compare';
-  const { labels, groups, strikeWindow } = calculateFlowPoints(history, config, scope);
+  const { labels, groups, strikeWindow, trades, rejected } = calculateFlowPoints(history, config, scope);
   const displayed = groups.map(({ key, meta }) => ({ key, meta: applyFlowDisplayMode(meta, config) }));
 
   return {
@@ -294,6 +300,8 @@ export function buildOptionFlowTickSeries(history, config = {}) {
     })),
     summary: {
       strikeWindow,
+      trades,
+      rejected,
       flowDisplayMode: normalizeFlowDisplayMode(config.flowDisplayMode),
       flowWindowMinutes: FLOW_DISPLAY_WINDOW_MINUTES[normalizeFlowDisplayMode(config.flowDisplayMode)] || null,
       totals: displayed[0].meta.at(-1)?.displayTotals || emptySeriesValues()

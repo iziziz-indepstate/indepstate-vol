@@ -21,6 +21,13 @@ export function localFlowTime(timestamp) {
     .map((value) => String(value).padStart(2, '0')).join(':');
 }
 
+const tradePercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
+
+export function formatSkippedTrades(skipped, trades) {
+  if (skipped * 10 <= trades) return '';
+  return `Skipped trades ${skipped} (${tradePercent.format(skipped / trades)})`;
+}
+
 const easternDate = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
 });

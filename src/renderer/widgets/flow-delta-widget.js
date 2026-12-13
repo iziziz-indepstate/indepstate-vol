@@ -1,4 +1,5 @@
 import { buildFlowDeltaSeries } from '../../shared/flow-delta-series.mjs';
+import { formatSkippedTrades } from './option-flow-chart.js';
 
 const dollars = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', maximumFractionDigits: 2
@@ -56,7 +57,7 @@ export const flowDeltaWidget = {
     const split = widget?.config?.flowDeltaView === 'split';
     const compare = scope === 'compare';
     const options = { rthOnly: widget?.config?.flowDeltaRthOnly !== false };
-    const { points, rejected, unclassified } = buildFlowDeltaSeries(history, scope, options);
+    const { points, trades, rejected, unclassified } = buildFlowDeltaSeries(history, scope, options);
     const visiblePoints = split ? points.filter((point) => point.put != null) : points;
     const showDate = visiblePoints[0]?.date !== visiblePoints.at(-1)?.date;
     const zeroDte = compare ? buildFlowDeltaSeries(history, '0dte', options).points : [];
@@ -65,7 +66,7 @@ export const flowDeltaWidget = {
       ? [`0DTE ${describeTotal(zeroDte.at(-1)?.date === points.at(-1)?.date ? zeroDte.at(-1) : null, split)}`, `All ${allSummary}`]
       : [allSummary];
     const details = [
-      rejected ? `Skipped trades ${rejected}` : '',
+      formatSkippedTrades(rejected, trades),
       split && unclassified ? `Unclassified trades ${unclassified}` : ''
     ].filter(Boolean).join(' · ');
     const labels = visiblePoints.map(({ ms }) => new Date(ms).toISOString());

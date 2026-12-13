@@ -115,12 +115,12 @@ test('RTH Only defaults on and switching it off adds extended-hours trades to bo
   const widget = getWidgetDefinition('flow-delta');
   const compare = (config) => widget.buildTimeSeries(history, { config: { flowDeltaScope: 'compare', ...config } });
   assert.equal(widget.defaultConfig.flowDeltaRthOnly, true);
-  assert.deepEqual(compare({}).datasets.map(({ data }) => data), [[3000, 3000], [3000, 8000]]);
+  assert.deepEqual(compare({}).datasets.map(({ data }) => data), [[3000, 3000], [0, 5000]]);
   const off = normalizeWidgetParamValue('flowDeltaRthOnly', false);
   assert.equal(off, false);
   assert.ok(shouldRefreshOnWidgetParamChange('flowDeltaRthOnly'));
   assert.deepEqual(compare({ flowDeltaRthOnly: off }).datasets.map(({ data }) => data), [
-    [2000, 5000, 9000, 9000, 9000], [2000, 5000, 9000, 14_000, 20_000]
+    [2000, 5000, 9000, 9000, 9000], [0, 0, 0, 5000, 11_000]
   ]);
 });
 
@@ -136,6 +136,26 @@ test('starts a new session from the latest retained execution date', async () =>
   ] } }];
   assert.deepEqual(buildFlowDeltaSeries(history, 'all').points.map(({ value }) => value), [-2000]);
   assert.deepEqual(buildFlowDeltaSeries(history, '0dte').points, []);
+});
+
+test('Flow. Delta reports the skipped share only above 10% of in-scope trades', async () => {
+  const { flowDeltaWidget } = await import('../src/renderer/widgets/flow-delta-widget.js');
+  const trade = (amount, { rth = true, zeroDte = true } = {}) => ({
+    call_put: 'CALL', flowDelta: {
+      date: '2026-07-07', ms: Date.parse('2026-07-07T14:00:00Z'), amount, rth, zeroDte
+    }
+  });
+  const records = [
+    ...Array.from({ length: 9 }, () => trade(100)),
+    trade(null),
+    trade(null, { rth: false }),
+    trade(100, { zeroDte: false })
+  ];
+  const history = [{ provider: 'tape-contract', tape: { records } }];
+  const plot = () => flowDeltaWidget.buildTimeSeries(history, { config: { flowDeltaScope: '0dte' } });
+  assert.doesNotMatch(plot().chartOptions.flowDeltaSummary, /Skipped trades/);
+  records.push(trade(null));
+  assert.match(plot().chartOptions.flowDeltaSummary, /Skipped trades 2 \(18\.18%\)/);
 });
 
 test('comparison aligns 0DTE and All by minute and styles only the All overlay', async () => {
@@ -157,7 +177,8 @@ test('comparison aligns 0DTE and All by minute and styles only the All overlay',
   });
   const total = plot('total');
   assert.deepEqual(total.labels, ['14:14:00', '14:15:30', '14:16:00'].map((clock) => `${date}T${clock}.000Z`));
-  assert.deepEqual(total.datasets.map(({ data }) => data), [[null, -20, -20], [100, 85, 88]]);
+  assert.deepEqual(total.datasets.map(({ data }) => data), [[null, -20, -20], [100, 105, 108]]);
+  assert.match(total.chartOptions.flowDeltaSummary, /All \$108/);
   assert.equal(total.datasets[0].borderDash, undefined);
   assert.deepEqual(total.datasets[1].borderDash, [4, 4]);
   assert.equal(total.datasets[1].borderColor, '#38bdf899');
@@ -167,7 +188,7 @@ test('comparison aligns 0DTE and All by minute and styles only the All overlay',
   assert.deepEqual(split.datasets.map(({ data, borderColor }) => [data, borderColor]), [
     [[null, -20, -20], '#3b82f6'],
     [[null, 0, 0], '#f97316'],
-    [[0, -20, -20], '#3b82f699'],
+    [[0, 0, 0], '#3b82f699'],
     [[100, 105, 108], '#f9731699']
   ]);
   assert.equal(new Set(split.datasets.map(({ seriesKey }) => seriesKey)).size, 4);
