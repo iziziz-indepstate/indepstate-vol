@@ -9,6 +9,7 @@
   --widget-title-height: 28px;
   --widget-title-margin: 8px;
   --widget-chart-height: 240px;
+  --widget-flow-height: 320px;
   --widget-standard-height: calc(2 * var(--widget-padding) + 2px + var(--widget-title-height) + var(--widget-title-margin) + var(--widget-chart-height));
   --straddle-compact-height: 380px;
 }
@@ -742,7 +743,7 @@ select option {
 .widget-card-flow-expiration:not(.widget-card-collapsed) {
   display: flex;
   flex-direction: column;
-  height: 320px;
+  height: var(--widget-flow-height);
 }
 
 .widget-card-flow-expiration > .widget-title {
@@ -1488,6 +1489,10 @@ select option {
   overflow: auto;
 }
 .widget-card[data-height-units="2"] .widget-body > :not(.multi-skew-chart) { flex-shrink: 0; }
+.widget-card-flow-tape {
+  --widget-standard-height: var(--widget-flow-height);
+}
+
 .widget-card-flow-tape .widget-title {
   flex-wrap: wrap;
 }
