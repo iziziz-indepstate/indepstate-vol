@@ -8,10 +8,23 @@ import { getWidgetDefinition, widgetDefinitions } from '../src/renderer/widgets/
 import { createMcpRuntimeStore } from '../src/shared/mcp-runtime-store.mjs';
 import { trimSnapshotForWidgets } from '../src/shared/snapshot-trim.mjs';
 import { createSkewHistorySession } from '../src/renderer/skew-history.js';
+import { migrateDailyPriceWidgetConfig } from '../src/shared/straddle-daily-config.mjs';
+import { migrateWidgetTitles } from '../src/renderer/widget-title-migrations.mjs';
 
 function harness(fetchers = {}) {
   const timers = new Map();
   const calls = [];
+  const elements = new Map();
+  const getElementById = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        classList: { remove() {} },
+        setAttribute() {},
+        addEventListener(type, handler) { this[type] = handler; }
+      });
+    }
+    return elements.get(id);
+  };
   const point = (provider) => ({ provider, time: '2026-10-23T12:00:00Z', px: 100, byExpiry: {}, rows: [] });
   const bridge = {
     getTradingViewSnapshot: async () => { calls.push('tradingview'); return point('tradingview'); },
@@ -25,8 +38,8 @@ function harness(fetchers = {}) {
     ...sources, getWidgetDefinition, widgetDefinitions, createMcpRuntimeStore, trimSnapshotForWidgets,
     skewHistorySession: createSkewHistorySession(() => bridge),
     createWidgetEventBus: () => ({}), createWidgetDataPublishBus: () => ({}),
-    window: { appBridge: bridge }, console, performance, skewMetrics: [], collectExpiryPlaceholderKeys,
-    document: { getElementById: () => ({ classList: { remove() {} }, setAttribute() {} }) },
+    window: { appBridge: bridge, addEventListener() {} }, console, performance, skewMetrics: [], collectExpiryPlaceholderKeys,
+    document: { getElementById, addEventListener() {} }, migrateDailyPriceWidgetConfig, migrateWidgetTitles,
     setTimeout, clearTimeout,
     setInterval: (fn, ms) => { const id = ++seq; timers.set(id, { fn, ms }); return id; },
     clearInterval: (id) => timers.delete(id)
@@ -35,6 +48,10 @@ function harness(fetchers = {}) {
   code = code.replace(/^import[\s\S]*?;[ \t]*$/gm, '').replace(/init\(\);\s*$/, '');
   vm.runInContext(code, context);
   vm.runInContext(`
+    bindWidgetEventSubscribers = () => {};
+    bindTapeDumpRecorderSettings = () => {};
+    populateWidgetTypeSelect = () => {};
+    renderTabs = () => {};
     renderWidgets = () => {};
     refreshCharts = () => {};
     setStatus = () => {};
@@ -43,7 +60,7 @@ function harness(fetchers = {}) {
     updatePollingControlsForActiveTab = () => {};
     renderDataSourceLifecycleControls = () => {};
   `, context);
-  const api = vm.runInContext(`({ state, addWidget, executeDataSourceCommand, clearActiveTabSnapshot,
+  const api = vm.runInContext(`({ state, init, addWidget, executeDataSourceCommand, clearActiveTabSnapshot,
     invalidateSource, tickTab, tabTimers, tabTickInFlight, latestBySource, widgetHistory, widgetLatest,
     sourceForWidget, getWidgetDefinition, selectedSourceByTab })`, context);
   const tab = { id: 'tab', title: 'Mixed', widgets: [
@@ -52,7 +69,7 @@ function harness(fetchers = {}) {
   ] };
   sources.normalizeTabDataSources(tab, getWidgetDefinition);
   api.state.tabs = [tab]; api.state.activeTabId = tab.id;
-  return { ...api, tab, bridge, timers, calls };
+  return { ...api, tab, bridge, timers, calls, getElementById };
 }
 
 test('tab commands poll all providers independently and route each snapshot to its widgets', async () => {
@@ -72,6 +89,45 @@ test('tab commands poll all providers independently and route each snapshot to i
   await h.executeDataSourceCommand('tab', 'refresh');
   assert.equal(h.calls.length, 6);
   assert.equal(h.tabTimers.size, 0);
+});
+
+test('local tape dumps are read only on explicit refresh', async () => {
+  const requests = [];
+  const history = [{ time: '2026-12-10T12:00:00Z' }];
+  let patchConfig;
+  const h = harness({
+    onDataSourceConfigPatch: (handler) => { patchConfig = handler; },
+    getDataSourceSnapshot: async (provider, config) => {
+      requests.push({ provider, filter: config.filter });
+      return { history, tradeCount: 1, filesRead: 1 };
+    }
+  });
+  const { source } = sources.setTabFlowProvider(h.tab, 'local-tape-dumps');
+  source.providerConfig.directory = 'C:/dumps';
+  h.bridge.loadState = async () => ({ tabs: [h.tab], activeTabId: h.tab.id });
+  h.state.activeTabId = null;
+  await h.init();
+  await h.executeDataSourceCommand(h.tab.id, 'start', source.id);
+  assert.equal(h.tabTimers.has(source.id), false);
+
+  patchConfig({ tabId: h.tab.id, dataSourceId: source.id, partial: { filter: 'patched' } });
+  const selector = h.getElementById('flowDataSource');
+  selector.value = 'tape-contract';
+  selector.change();
+  selector.value = 'local-tape-dumps';
+  selector.change();
+  h.getElementById('tapeDumpDirectory').value = 'C:/dumps';
+  h.getElementById('tapeDumpStartDate').value = '';
+  h.getElementById('tapeDumpEndDate').value = '';
+  const filter = h.getElementById('tapeDumpFilter');
+  filter.value = 'weekly-50k';
+  filter.change();
+  assert.deepEqual(requests, []);
+  assert.equal(h.widgetHistory(h.tab, h.tab.widgets[1]).length, 0);
+
+  await h.getElementById('refreshBtn').click();
+  assert.deepEqual(requests, [{ provider: 'local-tape-dumps', filter: 'weekly-50k' }]);
+  assert.equal(h.widgetHistory(h.tab, h.tab.widgets[1]), history);
 });
 
 test('Skew points are captured on an inactive tab before compact history is trimmed', async () => {

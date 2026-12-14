@@ -62,6 +62,7 @@ const tapeDumpFields = {
   tapeDumpStartDate: 'startDate',
   tapeDumpEndDate: 'endDate'
 };
+const tapeDumpRefreshHint = 'Use Refresh once to load tape dumps';
 
 const state = {
   activeTabId: null,
@@ -237,9 +238,11 @@ function invalidateSource(sourceId) {
 function showSourceStatuses() {
   const tab = activeTab();
   const root = $('dataSourceStatuses');
-  if (root) root.textContent = (tab?.dataSources || []).map((source) =>
-    `${DATA_SOURCE_LABELS[source.providerKey] || source.providerKey}: ${tabStatus[source.id] || 'ready'}`
-  ).join(' | ');
+  if (root) root.textContent = (tab?.dataSources || []).map((source) => {
+    const label = DATA_SOURCE_LABELS[source.providerKey] || source.providerKey;
+    const status = tabStatus[source.id] || (source.providerKey === 'local-tape-dumps' ? tapeDumpRefreshHint : 'ready');
+    return `${label}: ${status}`;
+  }).join(' | ');
   const notice = $('tradingViewDataNotice');
   if (notice) {
     const source = selectedSource(tab);
@@ -2777,7 +2780,7 @@ function bindEvents() {
     renderWidgets();
     updatePollingControlsForActiveTab();
     persistUiState();
-    if (source.providerKey === 'local-tape-dumps') tickTab(source.id);
+    if (source.providerKey === 'local-tape-dumps') setTabStatus(source.id, tapeDumpRefreshHint);
     else if (wasRunning || tabIsRunning(tab)) startTabPolling(source.id);
     syncDataSourcesToMain().catch((err) => console.warn('Failed to sync Flow source', err));
   });
@@ -2793,7 +2796,7 @@ function bindEvents() {
       for (const widget of sourceView(tab, source, getWidgetDefinition).widgets) clearWidgetData(tab.id, widget.id);
       renderWidgets();
       persistUiState();
-      tickTab(source.id);
+      setTabStatus(source.id, tapeDumpRefreshHint);
       syncDataSourcesToMain().catch((err) => console.warn('Failed to sync archive settings', err));
     });
   }
@@ -2900,7 +2903,7 @@ function bindDataSourceLifecycleBridge() {
     latestBySource.delete(source.id);
     for (const widget of sourceView(tab, source, getWidgetDefinition).widgets) clearWidgetData(tab.id, widget.id);
     if (tab.id === state.activeTabId) { applyTabToForm(tab); renderWidgets(); }
-    if (source.providerKey === 'local-tape-dumps') tickTab(source.id);
+    if (source.providerKey === 'local-tape-dumps') setTabStatus(source.id, tapeDumpRefreshHint);
     else if (tabTimers.has(source.id)) startTabPolling(source.id);
     persistUiState();
   });
@@ -2957,10 +2960,6 @@ async function init() {
   renderWidgets();
   updatePollingControlsForActiveTab();
   setTabStatus(state.activeTabId, 'ready');
-  for (const tab of state.tabs) {
-    const archive = tab.dataSources.find((source) => source.providerKey === 'local-tape-dumps');
-    if (archive) tickTab(archive.id);
-  }
   await syncDataSourcesToMain();
   persistUiState();
   if (profilerEnabled) {

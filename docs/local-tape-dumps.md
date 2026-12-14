@@ -10,7 +10,9 @@ Use **Local. Tape Dumps** to view archived trades in the dashboard's Flow widget
 4. In **Flow Dump Suffix**, enter the part of the filename between the capture date and `-flow.csv`. For `2026-12-11-weekly-50k-flow.csv`, enter `weekly-50k`, which is also the default. Another example is `spx-1dte-50k`.
 5. Set **Trade date from** and **Trade date through**. Both dates are inclusive. Supply one bound to leave the other end open. Clear both fields to load the latest trade date available for the selected filter.
 
-The tab reloads its archive when you change the settings and restores those settings on restart. After copying more exports into the folder, use **Refresh once** to load them.
+6. Click **Refresh once** to load the archive.
+
+The app restores the archive settings on restart. Use **Refresh once** to load data after opening the app, changing settings, or adding exports to the folder.
 
 ## Dates and chart behavior
 
