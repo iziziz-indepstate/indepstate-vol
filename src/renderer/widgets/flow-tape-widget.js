@@ -2,6 +2,7 @@ import { buildFlowTapeProfile } from '../../shared/flow-tape-profile.mjs';
 
 const contracts = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const compactContracts = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+const spotPrice = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const optionTypes = [
   { key: 'call', label: 'Call', color: '#f97316' },
   { key: 'put', label: 'Put', color: '#3b82f6' }
@@ -31,11 +32,20 @@ function renderLane(strike, type, volume, maxVolume, netMode) {
   return `<div class="flow-tape-lane" style="--option-color:${type.color}">${bars}</div>`;
 }
 
+function spotPosition(rows, spot) {
+  if (spot == null || !rows.length || spot > rows[0].strike || spot < rows.at(-1).strike) return null;
+  const index = rows.findIndex(({ strike }) => strike <= spot);
+  const lower = rows[index].strike;
+  if (lower === spot) return 100 * (index + 0.5) / rows.length;
+  const upper = rows[index - 1].strike;
+  return 100 * (index + 0.5 - (spot - lower) / (upper - lower)) / rows.length;
+}
+
 function createChart(host) {
   let markup;
   return {
     data: { labels: [], datasets: [] },
-    update({ rows: profileRows, maxVolume: grossMax, netMode }) {
+    update({ rows: profileRows, maxVolume: grossMax, netMode, spot }) {
       const rows = netMode ? profileRows.filter(({ call, put }) => call?.net || put?.net) : profileRows;
       const maxVolume = netMode ? rows.reduce((max, { call, put }) =>
         Math.max(max, Math.abs(call?.net ?? 0), Math.abs(put?.net ?? 0)), 0) : grossMax;
@@ -48,12 +58,16 @@ function createChart(host) {
         pointMeta: rows.map((row) => row[key])
       })));
 
-      const next = rows.length ? `
+      const position = spotPosition(rows, spot);
+      const marker = position == null ? '' : `;--spot-position:${position}%`;
+      const price = spot == null ? '' : `<span class="flow-tape-spot">Spot ${spotPrice.format(spot)}</span>`;
+      const header = rows.length ? `
         <div class="flow-tape-header">
-          <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}</div>
+          <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}${price}</div>
           <div class="flow-tape-axis"><span>Strike</span><span>SELL</span><span>BUY</span></div>
-        </div>
-        <div class="flow-tape-strikes" role="region" aria-label="Strike profile" style="--strike-count:${rows.length}">
+        </div>` : price && `<div class="flow-tape-header flow-tape-legend">${price}</div>`;
+      const profile = rows.length ? `
+        <div class="flow-tape-strikes" role="region" aria-label="Strike profile" style="--strike-count:${rows.length}${marker}">
           ${rows.map(({ strike, call, put }) => `<div class="flow-tape-row">
             <span class="flow-tape-strike">${contracts.format(strike)}</span>
             <div class="flow-tape-lanes">
@@ -62,6 +76,7 @@ function createChart(host) {
             </div>
           </div>`).join('')}
         </div>` : `<p class="flow-tape-empty">${profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.</p>`;
+      const next = header + profile;
       if (next === markup) return;
       markup = next;
       host.innerHTML = next;

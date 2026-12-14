@@ -19,8 +19,17 @@ export function buildFlowTapeProfile(history, config = {}, now = Date.now()) {
   const seen = new Set();
   const strikes = new Map();
   let maxVolume = 0;
+  let spot = null;
+  let spotTime = -Infinity;
   for (const snapshot of history) {
     if (snapshot?.provider !== 'tape-contract') continue;
+    const snapshotSpot = positiveNumber(snapshot.px);
+    const snapshotTime = Date.parse(snapshot.time);
+    const time = Number.isFinite(snapshotTime) ? snapshotTime : -Infinity;
+    if (snapshotSpot != null && time >= spotTime) {
+      spot = snapshotSpot;
+      spotTime = time;
+    }
     for (const trade of snapshot.tape?.records ?? []) {
       if (!trade) continue;
       if (today && !(snapshot.historical ? isZeroDte(trade) : trade.expiration === today)) continue;
@@ -47,5 +56,5 @@ export function buildFlowTapeProfile(history, config = {}, now = Date.now()) {
     }
   }
 
-  return { rows: [...strikes.values()].sort((a, b) => b.strike - a.strike), maxVolume };
+  return { rows: [...strikes.values()].sort((a, b) => b.strike - a.strike), maxVolume, spot };
 }

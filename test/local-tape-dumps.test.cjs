@@ -8,8 +8,8 @@ const { loadTapeDumpHistory } = require('../src/plugins/local-tape-dumps/main.cj
 const header = 'timestamp,timezone,underlying,expiration,strike,call_put,trade_price,size/contracts,premium,bid,ask,mid,underlying_price,aggressor/buy_sell,condition/flag,trade_id/sequence,complex_order_id,exchange,IV,delta,gamma,oi,tape_id';
 
 function trade(date, clock, id, { zone = 'Asia/Nicosia', expiration = date, delta = '1.2M', gamma = '-35K',
-  cp = 'PUT', side = 'SELL', size = 15, strike = '7,020' } = {}) {
-  return `${date} ${clock},${zone},SPX,${expiration},"${strike}",${cp},$40.8,${size},$61K,40.8,40.9,40.85,"$7,033.3",${side},"A, ""B""",${id},,CBOE,33.10%,${delta},${gamma},628,${id}`;
+  cp = 'PUT', side = 'SELL', size = 15, strike = '7,020', spot = '$7,033.3' } = {}) {
+  return `${date} ${clock},${zone},SPX,${expiration},"${strike}",${cp},$40.8,${size},$61K,40.8,40.9,40.85,"${spot}",${side},"A, ""B""",${id},,CBOE,33.10%,${delta},${gamma},628,${id}`;
 }
 
 async function archive(t, files) {
@@ -122,8 +122,8 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
       trade(second, '16:41:11', 'sell-call', { cp: 'CALL', size: 40 }),
       trade(second, '16:42:11', 'buy-put', { side: 'BUY', size: 20 }),
       trade(first, '16:42:11', 'sell-put', { size: 60 }),
-      trade(second, '16:43:11', 'later-expiry', { size: 20, expiration: '2026-12-11' }),
-      trade(second, '16:44:11', 'higher-strike', { strike: '7,030' })
+      trade(second, '16:43:11', 'later-expiry', { size: 20, expiration: '2026-12-11', spot: '$7,027.5' }),
+      trade(second, '16:44:11', 'higher-strike', { strike: '7,030', spot: '' })
     ].join('\n')
   });
   const { getWidgetDefinition } = await import('../src/renderer/widgets/index.js');
@@ -139,6 +139,7 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
   const { history } = await loadTapeDumpHistory(source.providerConfig);
   const profile = definition.buildProfile(history, widget);
   assert.equal(profile.maxVolume, 120);
+  assert.equal(profile.spot, 7027.5);
   assert.deepEqual(profile.rows.map((row) => row.strike), [7030, 7020]);
   assert.deepEqual(profile.rows[1], {
     strike: 7020,
@@ -169,13 +170,20 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
   const host = { innerHTML: '' };
   const chart = definition.createChart(host);
   chart.update(profile);
+  assert.match(host.innerHTML, /Spot 7,027\.50/);
+  assert.match(host.innerHTML, /--spot-position:37\.5%/);
   assert.match(host.innerHTML, /Call BUY 120 contracts · Matched 40 · Net \+80/);
   assert.match(host.innerHTML, /Put SELL 80 contracts · Matched 20 · Net -60/);
+
+  chart.update(filtered);
+  assert.match(host.innerHTML, /Spot 7,027\.50/);
+  assert.doesNotMatch(host.innerHTML, /--spot-position/);
 
   const netWidget = { config: { flowTapeDisplay: 'net' } };
   const netProfile = definition.buildProfile(history, netWidget);
   assert.deepEqual(definition.buildProfile([...live, live[0]], netWidget), netProfile);
   chart.update(netProfile);
+  assert.match(host.innerHTML, /--spot-position:37\.5%/);
   assert.match(host.innerHTML, /Call NET \+80 contracts/);
   assert.match(host.innerHTML, /Put NET -60 contracts/);
   assert.doesNotMatch(host.innerHTML, /class="flow-tape-(matched|legend-matched)"/);
@@ -192,4 +200,5 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
 
   chart.update(definition.buildProfile([], widget));
   assert.match(host.innerHTML, /No tape trades/);
+  assert.doesNotMatch(host.innerHTML, /flow-tape-spot/);
 });

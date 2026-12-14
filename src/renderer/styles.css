@@ -1507,6 +1507,7 @@ select option {
 
 .widget-card-flow-tape .widget-chart-host {
   --strike-column: 56px;
+  --spot-color: #60a5fa;
   --matched-pattern: repeating-linear-gradient(135deg, transparent 0 3px, rgba(255, 255, 255, 0.62) 3px 4px);
   flex: 1;
   min-height: 0;
@@ -1541,6 +1542,17 @@ select option {
   content: "";
 }
 
+.flow-tape-spot { color: var(--spot-color); }
+
+.flow-tape-spot::before {
+  display: inline-block;
+  width: 14px;
+  margin-right: 4px;
+  vertical-align: middle;
+  border-top: 1px dashed currentColor;
+  content: "";
+}
+
 .flow-tape-axis {
   display: grid;
   grid-template-columns: var(--strike-column) repeat(2, minmax(0, 1fr));
@@ -1551,12 +1563,23 @@ select option {
 .flow-tape-axis span:not(:first-child) { text-align: center; }
 
 .flow-tape-strikes {
+  position: relative;
   display: grid;
   grid-auto-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   max-height: calc(29px * var(--strike-count));
   overflow: clip;
+}
+
+.flow-tape-strikes::after {
+  position: absolute;
+  z-index: 1;
+  top: var(--spot-position, 100%);
+  inset-inline: var(--strike-column) 0;
+  border-top: 1px dashed var(--spot-color);
+  pointer-events: none;
+  content: "";
 }
 
 .flow-tape-row {
