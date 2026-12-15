@@ -210,7 +210,7 @@ Tooltips and runtime chart data include the same per-point metadata as `Flow. TI
 
 Use **NET** to plot only BUY minus SELL for each Call and Put at each strike. Positive balances extend right and negative balances extend left. A zero balance has no bar. **Gross** shows both sides and their overlap.
 
-The legend shows the latest available underlying price from the tape. A blue dashed line marks that price on the strike scale when it falls within the displayed strikes. With archived tape, the price comes from the selected date range.
+The legend shows the latest available underlying price from the tape. A yellow dashed line marks that price on the strike scale when it falls within the displayed strikes. With archived tape, the price comes from the selected date range.
 
 Use **Min** and **Max** to limit the displayed strikes. **All strikes** temporarily ignores both bounds. The live **0DTE** filter includes contracts expiring on the current New York date. The live profile uses retained Tape Contract history. [Local. Tape Dumps](local-tape-dumps.md) builds the same profile from archived trades in the tab's selected range.
 

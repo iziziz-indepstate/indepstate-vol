@@ -1507,7 +1507,7 @@ select option {
 
 .widget-card-flow-tape .widget-chart-host {
   --strike-column: 56px;
-  --spot-color: #60a5fa;
+  --spot-color: #facc15;
   --matched-pattern: repeating-linear-gradient(135deg, transparent 0 3px, rgba(255, 255, 255, 0.62) 3px 4px);
   flex: 1;
   min-height: 0;
