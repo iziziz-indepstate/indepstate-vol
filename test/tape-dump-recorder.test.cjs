@@ -32,17 +32,32 @@ test('applies new settings to incoming trades without moving buffered trades', a
   t.after(() => recorder.close());
   const store = createTapeContractStore({ onTapeAccepted: recorder.record, now: () => new Date(2026, 11, 9, 18) });
   send(store, 'not-enabled');
+  assert.equal(store.drainSnapshot().tape.count, 1);
+  await recorder.flush();
+  assert.deepEqual(await fs.readdir(directory), []);
   recorder.configure(recorderSettings({ enabled: true, suffix: 'first' }, directory));
   send(store, 'save-as-first');
   recorder.configure(recorderSettings({ enabled: true, suffix: 'second', intervalSeconds: 30 }, directory));
   send(store, 'save-as-second');
   recorder.configure(null);
+  const flushWhilePaused = recorder.flush();
   send(store, 'disabled-again');
+  recorder.configure(recorderSettings({ enabled: true, suffix: 'third' }, directory));
+  send(store, 'arrived-during-backfill');
+  await flushWhilePaused;
+  const third = await loadTapeDumpHistory({ directory, filter: 'third' });
+  assert.deepEqual(third.history.flatMap((snapshot) => snapshot.tape.records.map((trade) => trade.trade_id_sequence)),
+    ['disabled-again', 'arrived-during-backfill']);
+  recorder.configure(null);
+  send(store, 'closed-while-disabled');
   await recorder.close();
   const first = await loadTapeDumpHistory({ directory, filter: 'first' });
   const second = await loadTapeDumpHistory({ directory, filter: 'second' });
-  assert.deepEqual(first.history.flatMap((snapshot) => snapshot.tape.records.map((trade) => trade.trade_id_sequence)), ['save-as-first']);
+  assert.deepEqual(first.history.flatMap((snapshot) => snapshot.tape.records.map((trade) => trade.trade_id_sequence)), ['not-enabled', 'save-as-first']);
   assert.deepEqual(second.history.flatMap((snapshot) => snapshot.tape.records.map((trade) => trade.trade_id_sequence)), ['save-as-second']);
+  assert.deepEqual((await fs.readdir(directory)).sort(), [
+    '2026-12-09-first-flow.csv', '2026-12-09-second-flow.csv', '2026-12-09-third-flow.csv'
+  ]);
 });
 
 test('live polls and the saved CSV use the same TICK strike window for an execution minute', async (t) => {
@@ -86,11 +101,11 @@ test('live polls and the saved CSV use the same TICK strike window for an execut
     buildFlowDeltaSeries(history, 'all').points.map((point) => point.value));
 });
 
-test('records independent of snapshot drains and splits a flush by local receipt date', async (t) => {
+test('backfills drained trades and splits them by local receipt date', async (t) => {
   const directory = await fixture(t);
   const settings = recorderSettings({ enabled: true, suffix: 'SPX-All' }, directory);
   assert.equal(settings.intervalSeconds, 60);
-  const recorder = createTapeDumpRecorder(settings);
+  const recorder = createTapeDumpRecorder(null);
   t.after(() => recorder.close());
   let now = new Date(2026, 11, 9, 23, 59, 59);
   const store = createTapeContractStore({ onTapeAccepted: recorder.record, now: () => now });
@@ -100,6 +115,7 @@ test('records independent of snapshot drains and splits a flush by local receipt
   now = new Date(2026, 11, 10, 0, 0, 1);
   const extendedExecution = '2026-10-25T01:30:00.123Z';
   send(store, 'extended', { timestamp: extendedExecution, timezone: 'ETH' });
+  recorder.configure(settings);
   await Promise.all([recorder.flush(), recorder.flush()]);
 
   assert.deepEqual((await fs.readdir(directory)).sort(), ['2026-12-09-spx-all-flow.csv', '2026-12-10-spx-all-flow.csv']);
@@ -127,11 +143,12 @@ test('appends to an existing standard CSV after restart and ignores persisted st
   const file = path.join(directory, '2026-12-09-spx-all-flow.csv');
   const before = `${COLUMNS.join(',')}\n2026-12-09 17:00:00.123,Asia/Nicosia,SPX,2026-12-09,6820,PUT,1.05,2,,,,,,BUY,,first,,,-0.5,-1250,-0.02,34,capture-id`;
   await fs.writeFile(file, before);
-  const recorder = createTapeDumpRecorder(settings);
+  const recorder = createTapeDumpRecorder(null);
   t.after(() => recorder.close());
   const store = createTapeContractStore({ onTapeAccepted: recorder.record, now: () => receivedAt });
   send(store, 'first', { condition_flag: '' });
   send(store, 'distinct', { condition_flag: '' });
+  recorder.configure(settings);
   await recorder.close();
   const contents = await fs.readFile(file, 'utf8');
   assert.ok(contents.startsWith(`${before}\n`));
@@ -149,10 +166,11 @@ test('retries a failed append on the configured timer without dropping queued tr
   let attempted;
   const failure = new Promise((resolve) => { attempted = resolve; });
   const settings = recorderSettings({ enabled: true, suffix: 'spx-all', intervalSeconds: 1 }, directory);
-  const recorder = createTapeDumpRecorder(settings, { warn: attempted });
+  const recorder = createTapeDumpRecorder(null, { warn: attempted });
   t.after(() => recorder.close());
   const store = createTapeContractStore({ onTapeAccepted: recorder.record, now: () => receivedAt });
   send(store, 'retry');
+  recorder.configure(settings);
   let timeout;
   try {
     const watchdog = new Promise((_, reject) => {
@@ -174,4 +192,31 @@ test('retries a failed append on the configured timer without dropping queued tr
     clearTimeout(timeout);
   }
   assert.equal((await loadTapeDumpHistory({ directory, filter: 'spx-all' })).tradeCount, 1);
+});
+
+test('retries only the unwritten part of a backlog with missing trade IDs', async (t) => {
+  const directory = await fixture(t);
+  const receivedAt = new Date(2026, 11, 9, 18);
+  const file = path.join(directory, '2026-12-09-spx-all-flow.csv');
+  const originalOpen = fs.open;
+  let attempts = 0;
+  t.mock.method(fs, 'open', (filename, flags) => {
+    if (filename === file && ++attempts === 2) throw new Error('Second append failed');
+    return originalOpen(filename, flags);
+  });
+  const warnings = [];
+  const recorder = createTapeDumpRecorder(null, { warn: (...args) => warnings.push(args) });
+  t.after(() => recorder.close());
+  const trade = { underlying: 'SPX', expiration: '2026-12-09', strike: 6820, size_contracts: 2, call_put: 'PUT' };
+  const executions = 5_001;
+  for (let i = 0; i < executions; i++) recorder.record(trade, trade, Date.parse(execution), receivedAt, execution);
+
+  recorder.configure(recorderSettings({ enabled: true, suffix: 'spx-all' }, directory));
+  await recorder.flush();
+  assert.equal(warnings.length, 1);
+  assert.equal(readCsv(await fs.readFile(file, 'utf8')).length, executions);
+
+  await recorder.flush();
+  assert.equal(readCsv(await fs.readFile(file, 'utf8')).length, executions + 1);
+  assert.equal(attempts, 3);
 });

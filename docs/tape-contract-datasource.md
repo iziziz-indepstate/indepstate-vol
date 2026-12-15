@@ -84,7 +84,9 @@ IS-VOL stores the settings in `Documents/IS-VOL/config.json`. You can also edit 
 
 Recording is off by default. An empty `directory` uses `Documents/IS-VOL/Data/Tape Dumps`. You can supply an absolute path instead. The suffix accepts letters, digits and hyphens and must start with a letter or digit. The interval is a whole number of seconds and defaults to 60.
 
-IS-VOL records incoming executions while the recorder is enabled, including when no Flow tab is open. It appends each trade to the file for its receipt date in the computer's local time zone and flushes buffered trades on normal exit. Trades without a resolvable execution timestamp or valid contract are skipped and logged. Stable trade IDs prevent repeat delivery from adding the same trade again to the same daily file after a restart.
+IS-VOL collects incoming executions even when no Flow tab is open. While recording is off, it holds the trades in memory for the current IS-VOL session. Each time you enable recording, it immediately queues those trades for the selected folder and suffix, then continues recording live trades. All trades go into the files for their receipt dates in the computer's local time zone.
+
+IS-VOL flushes trades already queued for disk on normal exit. To save trades collected while recording was off, enable recording before closing IS-VOL. Trades without a resolvable execution timestamp or valid contract are skipped and logged. Stable trade IDs prevent repeat delivery from adding the same trade again to the same daily file after a restart.
 
 To view `2026-12-09-spx-all-flow.csv`, point [Local. Tape Dumps](local-tape-dumps.md) at the recording folder and enter `spx-all` in **Flow Dump Suffix**. **Trade date** filters the execution date in each row. Use a single writer per recording folder and suffix.
 

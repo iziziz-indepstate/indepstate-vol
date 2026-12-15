@@ -6,7 +6,8 @@ const {
 const { executionMs, localTime, parseSignedDeltaUsd } = require('../tape-contract-datasource/flow-delta.cjs');
 
 const RECORDER_COLUMNS = [...COLUMNS, 'executed_at'];
-const SHUTDOWN_TIMEOUT_MS = 5000;
+const APPEND_BATCH_SIZE = 5_000;
+const SHUTDOWN_IDLE_TIMEOUT_MS = 5000;
 
 function csvRow(values) {
   return values.map((value) => {
@@ -113,24 +114,34 @@ async function appendTrades(filename, trades, cached) {
 
 function createTapeDumpRecorder(initialSettings, { warn = console.warn } = {}) {
   const pending = new Map();
+  const pausedByDate = new Map();
   let settings;
   let timer;
   let flushInProgress;
+  let flushRequested = false;
   let cachedFilename;
   let cachedFile;
   let skipped = 0;
   let closed = false;
+  let closing;
+  let shutdownTimer;
+
+  function recordingFile(date) {
+    return path.join(settings.directory, `${date}-${settings.suffix}-flow.csv`);
+  }
 
   function record(raw, normalized, ms, receivedAt, sentAt) {
-    if (closed || !settings) return;
+    if (closed) return;
     const row = tradeRow(raw, normalized, ms, receivedAt, sentAt);
     if (!row) {
       skipped++;
       return;
     }
-    const filename = path.join(settings.directory, `${captureDate(receivedAt)}-${settings.suffix}-flow.csv`);
-    if (!pending.has(filename)) pending.set(filename, []);
-    pending.get(filename).push(row);
+    const date = captureDate(receivedAt);
+    const queue = settings ? pending : pausedByDate;
+    const key = settings ? recordingFile(date) : date;
+    if (!queue.has(key)) queue.set(key, []);
+    queue.get(key).push(row);
   }
 
   async function writePending() {
@@ -138,15 +149,22 @@ function createTapeDumpRecorder(initialSettings, { warn = console.warn } = {}) {
       warn(`Tape dump recorder skipped ${skipped} trades without a valid execution time or contract`);
       skipped = 0;
     }
-    for (const [filename, queued] of [...pending]) {
-      const batch = queued.splice(0);
+    for (const filename of [...pending.keys()]) {
+      const batch = pending.get(filename);
+      pending.set(filename, []);
+      let offset = 0;
       try {
         await fs.mkdir(path.dirname(filename), { recursive: true });
-        cachedFile = await appendTrades(filename, batch, cachedFilename === filename ? cachedFile : null);
-        cachedFilename = filename;
-        if (!queued.length) pending.delete(filename);
+        // Yield between appends so a large backlog does not block the receiver.
+        for (; offset < batch.length; offset += APPEND_BATCH_SIZE) {
+          const chunk = batch.slice(offset, offset + APPEND_BATCH_SIZE);
+          cachedFile = await appendTrades(filename, chunk, cachedFilename === filename ? cachedFile : null);
+          cachedFilename = filename;
+          shutdownTimer?.refresh();
+        }
+        if (!pending.get(filename).length) pending.delete(filename);
       } catch (error) {
-        pending.set(filename, batch.concat(queued));
+        pending.set(filename, batch.slice(offset).concat(pending.get(filename)));
         warn(`Could not append tape dump ${filename}`, error);
       }
     }
@@ -158,10 +176,19 @@ function createTapeDumpRecorder(initialSettings, { warn = console.warn } = {}) {
         .catch((error) => warn('Could not write tape dumps', error))
         .finally(() => {
           flushInProgress = null;
+          if (flushRequested) {
+            flushRequested = false;
+            return flush();
+          }
           if (!settings && !pending.size) clearInterval(timer);
         });
     }
     return flushInProgress;
+  }
+
+  function flushImmediately() {
+    if (flushInProgress) flushRequested = true;
+    flush();
   }
 
   function configure(nextSettings) {
@@ -172,30 +199,41 @@ function createTapeDumpRecorder(initialSettings, { warn = console.warn } = {}) {
       clearInterval(timer);
       timer = setInterval(flush, settings.intervalSeconds * 1000);
       timer.unref();
+    }
+    if (settings && pausedByDate.size) {
+      for (const [date, rows] of pausedByDate) {
+        const filename = recordingFile(date);
+        const queued = pending.get(filename);
+        pending.set(filename, queued?.length ? queued.concat(rows) : rows);
+      }
+      pausedByDate.clear();
+      flushImmediately();
     } else if (previous && !settings) {
-      // Stop accepting new trades immediately and keep retrying already buffered writes.
-      flush();
+      flushImmediately();
     }
   }
 
   configure(initialSettings);
 
   function close() {
+    if (closed) return closing;
     closed = true;
     clearInterval(timer);
-    if (pending.size || flushInProgress || skipped) return finishPending();
+    pausedByDate.clear();
+    if (pending.size || flushInProgress || skipped) closing = finishPending();
+    return closing;
   }
 
   async function finishPending() {
-    let timeout;
     try {
       await Promise.race([
         (async () => { await flushInProgress; await flush(); })(),
-        new Promise((resolve) => { timeout = setTimeout(resolve, SHUTDOWN_TIMEOUT_MS); })
+        new Promise((resolve) => { shutdownTimer = setTimeout(resolve, SHUTDOWN_IDLE_TIMEOUT_MS); })
       ]);
       if (pending.size) warn('Tape dump recorder closed with unwritten trades');
     } finally {
-      clearTimeout(timeout);
+      clearTimeout(shutdownTimer);
+      shutdownTimer = null;
     }
   }
 
