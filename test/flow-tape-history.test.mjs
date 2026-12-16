@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFlowTapeHistory, flowTapeLookbackMinutes } from '../src/shared/flow-tape-history.mjs';
+import { buildFlowTapeProfile } from '../src/shared/flow-tape-profile.mjs';
 import { flowTapeWidget } from '../src/renderer/widgets/flow-tape-widget.js';
 import { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange } from '../src/renderer/widgets/widget-params.js';
 
@@ -110,4 +111,62 @@ test('lookback toggle and zero intervals hide historical values and labels', () 
   }
   assert.equal(shouldRefreshOnWidgetParamChange('flowTapeLookbackEnabled'), true);
   assert.equal(normalizeWidgetParamValue('flowTapeLookbackEnabled', false, true), false);
+});
+
+test('unchanged tape windows reuse the chart profile and range edits preserve current and past scaling', () => {
+  const widget = { config: { flowTapeDisplay: 'net' } };
+  const current = [snapshot(6950, 'BUY', 425), snapshot(7000, 'SELL', 1000)];
+  const past = [snapshot(6950, 'BUY', 35), snapshot(7000, 'BUY', 2500)];
+  const options = { now: start + 10 * minute, lookbacks: [{ time: start, history: past }] };
+  const initial = flowTapeWidget.buildProfile(current, widget, options);
+  assert.equal(flowTapeWidget.buildProfile(current, widget, {
+    now: options.now + 1000,
+    lookbacks: [{ time: start + 1000, history: past }]
+  }), initial);
+
+  widget.config.flowTapeMaxStrike = 6950;
+  const filtered = flowTapeWidget.buildProfile(current, widget, options);
+  assert.equal(filtered.maxVolume, 425);
+  assert.deepEqual(filtered.rows.map(({ strike }) => strike), [6950]);
+  assert.deepEqual(filtered.rows[0].history[0], { call: 35, put: 0 });
+
+  widget.config.flowTapeDisplay = 'gross';
+  const gross = flowTapeWidget.buildProfile(current, widget, options);
+  assert.equal(Object.hasOwn(gross.rows[0], 'history'), false);
+  assert.equal(flowTapeWidget.buildProfile([...current, snapshot(6900, 'BUY', 20)], widget, options).rows.length, 2);
+});
+
+test('cached strike filters retain dedupe order and 0DTE follows the New York date of each view', () => {
+  const midnight = Date.parse('2026-12-16T05:00:00Z');
+  const history = [snapshot(6950, 'BUY', 100), snapshot(7000, 'SELL', 200)];
+  Object.assign(history[0].tape.records[0], { _dedupeKey: 'duplicate', expiration: '2026-12-15' });
+  Object.assign(history[1].tape.records[0], { _dedupeKey: 'duplicate', expiration: '2026-12-16' });
+  const widget = { config: {} };
+
+  flowTapeWidget.buildProfile(history, widget);
+  widget.config.flowTapeMinStrike = 7000;
+  const filtered = flowTapeWidget.buildProfile(history, widget);
+  assert.deepEqual(filtered.rows, buildFlowTapeProfile(history, widget.config).rows);
+  assert.equal(filtered.rows[0].call.sell, 200);
+
+  widget.config = { flowTapeDisplay: 'net', flowTapeZeroDte: true };
+  const profile = flowTapeWidget.buildProfile(history, widget, {
+    now: midnight,
+    lookbacks: [{ time: midnight - 10 * minute, history }]
+  });
+  assert.deepEqual(profile.rows.map(({ strike }) => strike), [7000, 6950]);
+  assert.equal(profile.rows[0].call.net, -200);
+  assert.deepEqual(profile.rows[1].history[0], { call: 100, put: 0 });
+});
+
+test('cooperative refresh builds the same large profile and skips cancelled work', async () => {
+  const history = [snapshot(6950, 'BUY', 1)];
+  history[0].tape.records = Array.from({ length: 10_000 }, (_, i) =>
+    snapshot(6950 + i % 10, 'BUY', 1).tape.records[0]);
+  const config = { flowTapeDisplay: 'net' };
+  const options = { now: start + 10 * minute, lookbacks: [{ time: start, history }] };
+  const signal = new AbortController().signal;
+  assert.deepEqual(await flowTapeWidget.buildProfileAsync(history, { config }, options, signal),
+    flowTapeWidget.buildProfile(history, { config }, options));
+  assert.equal(await flowTapeWidget.buildProfileAsync(history, { config }, options, AbortSignal.abort()), null);
 });

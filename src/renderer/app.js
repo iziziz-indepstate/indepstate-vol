@@ -23,7 +23,8 @@ import {
   isFlowTapeLookbackParam,
   normalizeWidgetParamValue,
   shouldRefreshOnWidgetParamChange,
-  WIDGET_PARAM_DATASET
+  WIDGET_PARAM_DATASET,
+  WIDGET_PARAM_NAMES
 } from './widgets/widget-params.js';
 import {
   createChartRuntimeData,
@@ -942,7 +943,8 @@ function closeRenameTabModal() {
 function destroyCharts() {
   chartGeneration += 1;
   chartCreations.clear();
-  for (const { chart, definition, widget, eventPort } of chartInstances.values()) {
+  for (const { chart, definition, widget, eventPort, flowTapeRefresh } of chartInstances.values()) {
+    flowTapeRefresh?.abort();
     if (chart && typeof chart.destroy === 'function') chart.destroy();
     eventPort?.destroy?.();
     if (typeof definition?.destroy === 'function') {
@@ -1419,6 +1421,7 @@ function destroyWidgetChartEntry(widgetId) {
   const entry = chartInstances.get(widgetId);
   if (!entry) return;
   if (entry.mode === 'table') return;
+  entry.flowTapeRefresh?.abort();
   if (entry.chart && typeof entry.chart.destroy === 'function') entry.chart.destroy();
   entry.eventPort?.destroy?.();
   chartInstances.delete(widgetId);
@@ -1672,21 +1675,36 @@ async function renderWidgets() {
   }
 
   root.querySelectorAll(widgetParamSelector).forEach((input) => {
-    input.addEventListener('input', (evt) => {
-      const wid = evt.target.dataset[WIDGET_PARAM_DATASET.WIDGET_ID];
-      const paramName = evt.target.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
-      if (isFlowTapeLookbackParam(paramName)) return;
-      const rawValue = evt.target.type === 'checkbox' ? evt.target.checked : evt.target.value;
+    const wid = input.dataset[WIDGET_PARAM_DATASET.WIDGET_ID];
+    const paramName = input.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
+    const isStrikeFilter = paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE
+      || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE;
+    let strikeInputTimer;
+
+    function applyInput() {
+      const rawValue = input.type === 'checkbox' ? input.checked : input.value;
       if (!setWidgetParamValue(wid, paramName, rawValue)) return;
       if (shouldRefreshOnWidgetParamChange(paramName)) {
         refreshWidget(wid).catch((err) => console.error('Failed to refresh widget param input', err));
       }
       schedulePersistUiState();
+    }
+
+    input.addEventListener('input', () => {
+      if (isFlowTapeLookbackParam(paramName)) return;
+      if (!isStrikeFilter) return applyInput();
+      clearTimeout(strikeInputTimer);
+      strikeInputTimer = setTimeout(() => {
+        strikeInputTimer = undefined;
+        if (input.isConnected && isActiveTabId(tab.id)) applyInput();
+      }, 200);
     });
 
     input.addEventListener('change', (evt) => {
-      const wid = evt.target.dataset[WIDGET_PARAM_DATASET.WIDGET_ID];
-      const paramName = evt.target.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
+      if (isStrikeFilter) {
+        clearTimeout(strikeInputTimer);
+        strikeInputTimer = undefined;
+      }
       const rawValue = evt.target.type === 'checkbox' ? evt.target.checked : evt.target.value;
       if (!setWidgetParamValue(wid, paramName, rawValue)) return;
       if (isFlowTapeLookbackParam(paramName)) {
@@ -1905,7 +1923,15 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
       && widget.config.flowTapeLookbackEnabled !== false
       ? (flowTapeHistoryBySource.get(source.id)?.lookbacks(now, flowTapeLookbackMinutes(widget.config)) ?? [])
       : null;
-    chart.update(definition.buildProfile(history, widget, { now, lookbacks }));
+    entry.flowTapeRefresh?.abort();
+    const refresh = new AbortController();
+    entry.flowTapeRefresh = refresh;
+    const profile = await definition.buildProfileAsync(history, widget, { now, lookbacks }, refresh.signal);
+    if (refresh.signal.aborted) return;
+    profileDuration('flowTape:buildProfile', profileStart, { widgetId: widget?.id, strikes: profile.rows.length });
+    const renderStart = performance.now();
+    chart.update(profile);
+    profileDuration('flowTape:render', renderStart, { widgetId: widget?.id, strikes: profile.rows.length });
     return;
   }
 
@@ -2547,7 +2573,7 @@ async function tickTab(tabId) {
     const keepStart = performance.now();
     const keep = Math.max(20, Number(tab.providerConfig.keepPoints) || 200);
     const history = state.historyBySource[tabId];
-    if (trackFlowTape) {
+    if (tab.providerKey === 'tape-contract') {
       // Older observations keep their exact window even after the current buffer evicts a point.
       const nextHistory = history.slice(-Math.floor(keep) + 1);
       nextHistory.push(storedPoint);
