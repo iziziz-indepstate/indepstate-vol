@@ -1307,9 +1307,35 @@ select option {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.ivrv-controls.vixeq-controls {
+.ivrv-controls.vixeq-controls,
+.ivrv-controls.sell-off-controls {
   display: flex;
   flex-wrap: wrap;
+}
+
+.sell-off-controls input[type="text"] { width: min(390px, 100%); }
+
+.sell-off-readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.sell-off-readings div {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.sell-off-readings dt { font-weight: 600; }
+.sell-off-readings dd { margin: 4px 0 0; }
+.sell-off-readings small { display: block; margin-top: 4px; color: var(--muted); }
+
+.sell-off-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
 }
 
 .vixeq-widget .rc-summary {

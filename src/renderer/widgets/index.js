@@ -18,6 +18,7 @@ import { realizedCorrelationWidget } from './realized-correlation-widget.js';
 import { correlationHarWidget } from './correlation-har-widget.js';
 import { vixResponseWidget } from './vix-response-widget.js';
 import { vixeqDynamicsWidget } from './vixeq-dynamics-widget.js';
+import { sellOffExhaustionWidget } from './sell-off-exhaustion-widget.js';
 import { atmStraddleWidget } from './atm-straddle-widget.js';
 import { volUpfrontWidget } from './vol-upfront-widget.js';
 import { nDeltaIVWidget } from './n-delta-iv-widget.js';
@@ -68,6 +69,7 @@ export const widgetDefinitions = [
   correlationHarWidget,
   vixResponseWidget,
   vixeqDynamicsWidget,
+  sellOffExhaustionWidget,
   ...appPluginWidgets,
   ...theBlockWidgets
 ].map((definition) => Object.assign(definition, {

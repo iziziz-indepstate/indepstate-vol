@@ -310,3 +310,11 @@ presentation concern. See [chart behavior](tape-contract-datasource.md#underlyin
 ## VIX. VIXEQ Dynamics
 
 `VIX. VIXEQ Dynamics` publishes daily VIXEQ, VIX, their spread and COR1M, along with changes, rolling Z-scores and a versioned `regime` as `vixeq-dynamics`. The panel reads and subscribes to same-tab `vix-response` publications. See the [published contract](vixeq-dynamics.md#ipc-and-widget-output).
+
+## Local SPX breadth notes
+
+`appBridge.getBreadthNotes({ directory, startDate?, endDate? })` reads dated `YYYY-MM-DD. SPX. Breadth.md` files from an absolute `Journal/Days` directory on each request. The optional date range filters note dates inclusively. The source reads the first numeric value of each `S5TW`, `S5FI` and `S5TH` field in `# Metrics` as the percentage above the 20-, 50- and 200-day averages. Commentary and relative changes are ignored. Missing or invalid metrics are `null`.
+
+`series` contains populated snapshots in note-date order. Each row has `noteDate`, `closeDate`, `filename` and the three metrics. `latest` is the latest populated snapshot, while `latestNoteDate` can point to an empty template. `warnings` identifies invalid notes or fields. Directory access errors reject the request.
+
+The note date identifies the snapshot in the journal. `closeDate` is `null` unless the note explicitly declares `- Breadth Close Date:: [[YYYY-MM-DD]]` before `# Metrics`. Use that optional field only for a common confirmed closing session for the recorded breadth values. `marketSnapshots` also returns dated `volatility` and `credit` objects from the same section. It includes notes with those metrics even when the breadth fields are blank. A breadth closing date does not apply to the volatility and credit snapshots.

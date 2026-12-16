@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('appBridge', {
   getCorrelationHarState: (params) => ipcRenderer.invoke('market-data:get-correlation-har-state', params),
   getVixResponse: (params) => ipcRenderer.invoke('market-data:get-vix-response', params),
   getVixeqDynamics: (params) => ipcRenderer.invoke('market-data:get-vixeq-dynamics', params),
+  getBreadthNotes: (params) => ipcRenderer.invoke('market-data:get-breadth-notes', params),
+  getSellOffExhaustion: (params) => ipcRenderer.invoke('market-data:get-sell-off-exhaustion', params),
   getTradingViewSnapshot: (params) => ipcRenderer.invoke('tradingview:get-snapshot', params),
   getTheBlockSnapshot: (params) => ipcRenderer.invoke('theblock:get-snapshot', params),
   getDataSourceSnapshot: (providerKey, params) => ipcRenderer.invoke(`${providerKey}:get-snapshot`, params),

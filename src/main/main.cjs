@@ -3,12 +3,14 @@ const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron');
 const { loadState, saveUiState } = require('./store.cjs');
 const { appConfigPath, readAppConfig, readTradingViewCookie, saveTapeDumpRecorderConfig } = require('./app-config.cjs');
 const { loadLocalMarketSeries } = require('./local-market-data.cjs');
+const { loadBreadthNotes } = require('./breadth-notes-source.cjs');
 const { createMarketDataService } = require('./market-data-providers.cjs');
 const { createRealizedCorrelationService } = require('./realized-correlation-provider.cjs');
 const { createCorrelationHarService, createHarScheduler } = require('./correlation-har-service.cjs');
 const { createTradingCalendarProvider } = require('./trading-calendar-provider.cjs');
 const { createVixResponseService } = require('./vix-response-service.cjs');
 const { createVixeqDynamicsService } = require('./vixeq-dynamics-service.cjs');
+const { createSellOffExhaustionService } = require('./sell-off-exhaustion-service.cjs');
 const { startAutoUpdater } = require('./auto-updater.cjs');
 const { startMcpServer } = require('./mcp-server.cjs');
 const { defaultRawSnapshotDir, saveRawSnapshotAsync } = require('./raw-snapshot-store.cjs');
@@ -269,6 +271,14 @@ app.whenReady().then(async () => {
     marketData: createMarketDataService({ cacheDir: path.join(app.getPath('userData'), 'vixeq-dynamics-cache') }),
     getMarketHolidays: tradingCalendarProvider.getMarketHolidays
   });
+  const sellOffExhaustionService = createSellOffExhaustionService({
+    marketData: createMarketDataService({
+      cacheDir: path.join(app.getPath('userData'), 'sell-off-exhaustion-cache'),
+      fetchImpl: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(12_000) })
+    }),
+    getMarketHolidays: tradingCalendarProvider.getMarketHolidays,
+    defaultNotesDirectory: path.join(app.getPath('documents'), 'IS', 'indepstate', 'Journal', 'Days')
+  });
   const harService = createCorrelationHarService({ directory: path.join(app.getPath('documents'), 'IS-VOL', 'Data', 'Correlation-HAR'),
     getMarketHolidays: (date) => tradingCalendarProvider.getMarketHolidays(date) });
   harScheduler = createHarScheduler({ service: harService,
@@ -457,6 +467,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('market-data:get-vixeq-dynamics', (_evt, params) => vixeqDynamicsService.getState({
     startDate: params?.startDate, endDate: params?.endDate,
     vixeqLocalSource: params?.vixeqLocalSource, forceRefresh: params?.forceRefresh === true
+  }));
+  ipcMain.handle('market-data:get-breadth-notes', (_evt, params) => loadBreadthNotes({
+    directory: params?.directory, startDate: params?.startDate, endDate: params?.endDate
+  }));
+  ipcMain.handle('market-data:get-sell-off-exhaustion', (_evt, params) => sellOffExhaustionService.getState({
+    startDate: params?.startDate, endDate: params?.endDate, notesDirectory: params?.notesDirectory,
+    forceRefresh: params?.forceRefresh === true
   }));
 
   ipcMain.handle('tradingview:get-snapshot', async (_evt, params) => {

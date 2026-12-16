@@ -3,15 +3,16 @@ const path = require('path');
 const { loadLocalMarketSeries } = require('./local-market-data.cjs');
 
 const SYMBOL_MAP = {
-  fred: { SPX: 'SP500', VIX: 'VIXCLS' },
+  fred: { SPX: 'SP500', VIX: 'VIXCLS', VIX3M: 'VXVCLS', HY_OAS: 'BAMLH0A0HYM2', IG_OAS: 'BAMLC0A0CM' },
   yahoo: { SPX: '^GSPC', VIX: '^VIX', VIX9D: '^VIX9D' },
-  cboe: { VIX: 'VIX', VIX9D: 'VIX9D', COR1M: 'COR1M', VIXEQ: 'VIXEQ' }
+  cboe: { VIX: 'VIX', VIX9D: 'VIX9D', VIX3M: 'VIX3M', COR1M: 'COR1M', VIXEQ: 'VIXEQ' }
 };
 
 const FALLBACK_PROVIDERS = {
   SPX: ['fred', 'yahoo'],
   VIX: ['cboe', 'fred', 'yahoo'],
-  VIX9D: ['cboe', 'yahoo']
+  VIX9D: ['cboe', 'yahoo'],
+  VIX3M: ['cboe', 'fred']
 };
 const DEFAULT_CACHE_TTL_MINUTES = 1440;
 
