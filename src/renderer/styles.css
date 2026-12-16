@@ -1533,6 +1533,38 @@ select option {
 
 .flow-tape-call { color: #f97316; }
 .flow-tape-put { color: #3b82f6; }
+.flow-tape-age-green { --age-color: #4ade80; }
+.flow-tape-age-yellow { --age-color: #facc15; }
+.flow-tape-age-red { --age-color: #fb525d; }
+
+.flow-tape-lookbacks {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.widget-card-flow-tape:not(:has(select[data-widget-param-name="flowTapeDisplay"] option[value="net"]:checked)) .flow-tape-lookbacks {
+  display: none;
+}
+
+.flow-tape-lookbacks .flow-tape-swatch { margin-right: 0; }
+.widget-card-flow-tape .flow-tape-lookbacks input[type="number"] { width: 46px; }
+
+.flow-tape-ages {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.flow-tape-swatch {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--age-color);
+}
+
 .flow-tape-legend-matched::before {
   display: inline-block;
   width: 12px;
@@ -1592,6 +1624,10 @@ select option {
 
 .flow-tape-row:nth-child(even) { background: rgba(255, 255, 255, 0.025); }
 
+.flow-tape-row[data-flow-tape-strike]:hover,
+.flow-tape-row[data-flow-tape-strike]:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.flow-tape-row[data-flow-tape-strike]:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }
+
 .flow-tape-strike {
   padding-right: 6px;
   font-size: 11px;
@@ -1619,9 +1655,48 @@ select option {
 }
 
 .flow-tape-lane {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+.flow-tape-dot {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: var(--dot-position);
+  width: min(6px, max(3px, 42cqh));
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--age-color);
+  box-shadow: 0 0 0 1px #0f1117;
+  pointer-events: none;
+}
+
+.flow-tape-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 9px 11px;
+  color: var(--text);
+  background: #191c24;
+  border: 1px solid #444a58;
+  border-radius: 5px;
+  box-shadow: 0 4px 16px #0007;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.flow-tape-tooltip > strong { font-size: 13px; }
+.flow-tape-tooltip table { border-collapse: collapse; margin-top: 5px; border-top: 1px solid #343947; }
+.flow-tape-tooltip th,
+.flow-tape-tooltip td { padding: 2px 0 2px 12px; text-align: right; }
+.flow-tape-tooltip th { color: var(--muted); font-weight: 500; }
+.flow-tape-tooltip th:first-child { padding-left: 0; text-align: left; }
+.flow-tape-tooltip td { font-weight: 600; }
 
 .flow-tape-half {
   position: relative;

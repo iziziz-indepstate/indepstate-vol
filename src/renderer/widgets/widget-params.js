@@ -1,5 +1,6 @@
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 import { normalizeGammaParam } from '../../shared/gamma-flow-calculations.mjs';
+import { FLOW_TAPE_DOTS, normalizeFlowTapeMinutes } from '../../shared/flow-tape-history.mjs';
 
 export { collectExpiryPlaceholderKeys } from '../../shared/expiry-placeholders.mjs';
 
@@ -17,6 +18,7 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_DELTA_VIEW: 'flowDeltaView',
   FLOW_DELTA_RTH_ONLY: 'flowDeltaRthOnly',
   FLOW_TAPE_DISPLAY: 'flowTapeDisplay',
+  FLOW_TAPE_LOOKBACK_ENABLED: 'flowTapeLookbackEnabled',
   FLOW_TAPE_ZERO_DTE: 'flowTapeZeroDte',
   FLOW_TAPE_MIN_STRIKE: 'flowTapeMinStrike',
   FLOW_TAPE_MAX_STRIKE: 'flowTapeMaxStrike',
@@ -31,6 +33,11 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
 });
 
 const FLOW_DISPLAY_MODES = new Set(['cumulative', 'linear', 'ma-1m', 'ma-3m', 'ma-5m', 'ma-15m']);
+const flowTapeDotDefaults = new Map(FLOW_TAPE_DOTS.map(({ param, minutes }) => [param, minutes]));
+
+export function isFlowTapeLookbackParam(paramName) {
+  return flowTapeDotDefaults.has(paramName);
+}
 
 export const WIDGET_PARAM_DATASET = Object.freeze({
   WIDGET_ID: 'widgetParamWidgetId',
@@ -40,6 +47,10 @@ export const WIDGET_PARAM_DATASET = Object.freeze({
 export function normalizeWidgetParamValue(paramName, rawValue, currentValue, options = {}) {
   if (paramName.startsWith('gamma')) return normalizeGammaParam(paramName, rawValue, currentValue);
   const str = String(rawValue ?? '').trim();
+  if (isFlowTapeLookbackParam(paramName)) {
+    const fallback = normalizeFlowTapeMinutes(currentValue, flowTapeDotDefaults.get(paramName));
+    return normalizeFlowTapeMinutes(str, fallback);
+  }
 
   switch (paramName) {
     case WIDGET_PARAM_NAMES.BASE_STRIKE: {
@@ -89,6 +100,7 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
     case WIDGET_PARAM_NAMES.SHOW_UNDERLYING:
     case WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES:
     case WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE:
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED:
     case WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE:
       return rawValue === true || rawValue === 'true';
 
@@ -127,10 +139,12 @@ export function shouldRefreshOnWidgetParamChange(paramName) {
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY
+    || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE
+    || isFlowTapeLookbackParam(paramName)
     || paramName === WIDGET_PARAM_NAMES.DISPLAY_POINT_OFFSET
     || paramName === WIDGET_PARAM_NAMES.DISPLAY_POINT_LIMIT
     || paramName === WIDGET_PARAM_NAMES.EXPIRATION

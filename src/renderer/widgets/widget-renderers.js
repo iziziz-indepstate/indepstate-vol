@@ -1,5 +1,6 @@
 import { WIDGET_PARAM_NAMES } from './widget-params.js';
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
+import { FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
 import { createWidgetExtensionControlsHtml } from '../widget-extensions.js';
 import { gammaFlowControls } from './gamma-flow-controls.js';
 import { flowAxisCalendar, flowTimeSplits, localFlowTime } from './option-flow-chart.js';
@@ -42,6 +43,22 @@ export async function ensureUPlotRuntime() {
   uPlotLoadPromise ||= import('../../../node_modules/uplot/dist/uPlot.esm.js');
   const mod = await uPlotLoadPromise;
   return mod.default || mod.uPlot || mod;
+}
+
+function flowTapeLookbackControls(widget) {
+  const lookbackMinutes = flowTapeLookbackMinutes(widget.config);
+  return `<div class="flow-tape-lookbacks" role="group" aria-label="Lookback in minutes">
+    <label class="widget-control widget-control-checkbox">
+      <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED}"
+        ${widget.config?.flowTapeLookbackEnabled !== false ? 'checked' : ''} />
+      <span>Lookback (min)</span>
+    </label>
+    ${FLOW_TAPE_DOTS.map(({ param, color }, index) => `<label class="widget-control">
+      <i class="flow-tape-swatch flow-tape-age-${color}" aria-hidden="true"></i>
+      <input type="number" min="0" max="${FLOW_TAPE_MAX_LOOKBACK_MINUTES}" step="1" aria-label="${color} dot lookback in minutes"
+        data-widget-param-widget-id="${widget.id}" data-widget-param-name="${param}" value="${lookbackMinutes[index]}" />
+    </label>`).join('')}
+  </div>`;
 }
 
 export function createWidgetCard(widget, definition, options = {}) {
@@ -106,7 +123,7 @@ export function createWidgetCard(widget, definition, options = {}) {
         <label class="widget-control widget-control-checkbox">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE}" ${widget.config?.flowTapeIgnoreRange === true ? 'checked' : ''} />
           <span>All strikes</span>
-        </label>` : ''}
+        </label>${options.archive ? '' : flowTapeLookbackControls(widget)}` : ''}
         ${controlsConfig.flowDeltaScope ? `<label class="widget-control">Expiration
           <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
             <option value="all" ${!['0dte', 'compare'].includes(widget?.config?.flowDeltaScope) ? 'selected' : ''}>All</option>

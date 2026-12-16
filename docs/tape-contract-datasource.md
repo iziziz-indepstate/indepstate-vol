@@ -206,9 +206,11 @@ Tooltips and runtime chart data include the same per-point metadata as `Flow. TI
 
 ## Flow. Tape Widget
 
-`Flow. Tape` plots traded contracts by strike, with one row for Calls and one for Puts. SELL volume extends left and BUY volume extends right. The hatched area shows the volume common to both sides. Hover over a bar to see its total volume, matched volume and net contracts (BUY minus SELL).
+`Flow. Tape` plots traded contracts by strike, with separate lanes for Calls and Puts. SELL volume extends left and BUY volume extends right. In **Gross**, the hatched area shows the volume common to both sides. Hover over a bar to see its total volume, matched volume and net contracts (BUY minus SELL).
 
 Use **NET** to plot only BUY minus SELL for each Call and Put at each strike. Positive balances extend right and negative balances extend left. A zero balance has no bar. **Gross** shows both sides and their overlap.
+
+In live **NET**, green, yellow, and red dots show the bar values from 10, 20, and 30 minutes ago by default. Clear **Lookback (min)** to hide all historical dots, or set a color's interval to **0** to hide just that color. Active intervals range from 1 to 60 minutes. Dots appear on a strike when at least one active historical Call or Put balance is nonzero. Hover over the strike row to see the Call and Put values for each active interval, including known zeros. The tooltip shows `—` when history is unavailable in the current session. A strike can stay visible at zero current balance while it has a nonzero historical value.
 
 The legend shows the latest available underlying price from the tape. A yellow dashed line marks that price on the strike scale when it falls within the displayed strikes. With archived tape, the price comes from the selected date range.
 

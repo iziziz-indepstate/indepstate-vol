@@ -20,6 +20,7 @@ import {
 } from './widget-extensions.js';
 import {
   collectExpiryPlaceholderKeys,
+  isFlowTapeLookbackParam,
   normalizeWidgetParamValue,
   shouldRefreshOnWidgetParamChange,
   WIDGET_PARAM_DATASET
@@ -30,6 +31,7 @@ import {
   createMcpRuntimeStore
 } from '../shared/mcp-runtime-store.mjs';
 import { trimSnapshotForWidgets } from '../shared/snapshot-trim.mjs';
+import { createFlowTapeHistory, flowTapeLookbackMinutes } from '../shared/flow-tape-history.mjs';
 import { captureGammaAnchor } from '../shared/gamma-flow-calculations.mjs';
 import { syncGammaFlowControls } from './widgets/gamma-flow-controls.js';
 
@@ -74,6 +76,7 @@ const tabTimers = new Map();
 const tabTickInFlight = new Map();
 const sourceGenerations = new Map();
 const latestBySource = new Map();
+const flowTapeHistoryBySource = new Map();
 const selectedSourceByTab = new Map();
 const sourceRefreshInFlight = new Set();
 const tabStatus = {};
@@ -666,6 +669,7 @@ function ensureTabHistoryPolicy(tab) {
   if (!tab?.id) return;
   if (!tabSupportsHistorySnapshots(tab)) {
     state.historyBySource[tab.id] = [];
+    flowTapeHistoryBySource.delete(tab.id);
     return;
   }
   if (!Array.isArray(state.historyBySource[tab.id])) state.historyBySource[tab.id] = [];
@@ -886,6 +890,7 @@ function deleteTabById(tabId) {
     stopTabPolling(source.id);
     invalidateSource(source.id);
     delete state.historyBySource[source.id];
+    flowTapeHistoryBySource.delete(source.id);
     latestBySource.delete(source.id);
     delete tabStatus[source.id];
   }
@@ -1640,6 +1645,7 @@ async function renderWidgets() {
   function setWidgetParamValue(wid, paramName, rawValue) {
     const target = tab.widgets.find((w) => w.id === wid);
     if (!target || !paramName) return false;
+    if (target.type !== 'flow-tape' && (isFlowTapeLookbackParam(paramName) || paramName === 'flowTapeLookbackEnabled')) return false;
 
     target.config ||= {};
     const definition = getWidgetDefinition(target.type);
@@ -1669,6 +1675,7 @@ async function renderWidgets() {
     input.addEventListener('input', (evt) => {
       const wid = evt.target.dataset[WIDGET_PARAM_DATASET.WIDGET_ID];
       const paramName = evt.target.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
+      if (isFlowTapeLookbackParam(paramName)) return;
       const rawValue = evt.target.type === 'checkbox' ? evt.target.checked : evt.target.value;
       if (!setWidgetParamValue(wid, paramName, rawValue)) return;
       if (shouldRefreshOnWidgetParamChange(paramName)) {
@@ -1682,6 +1689,9 @@ async function renderWidgets() {
       const paramName = evt.target.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
       const rawValue = evt.target.type === 'checkbox' ? evt.target.checked : evt.target.value;
       if (!setWidgetParamValue(wid, paramName, rawValue)) return;
+      if (isFlowTapeLookbackParam(paramName)) {
+        input.value = tab.widgets.find((widget) => widget.id === wid).config[paramName];
+      }
       if (shouldRefreshOnWidgetParamChange(paramName)) {
         refreshWidget(wid).catch((err) => console.error('Failed to refresh widget param change', err));
       }
@@ -1874,6 +1884,7 @@ function createWidgetRefreshContext(tab = activeTab(), widget) {
   const latest = widgetLatest(tab, widget);
   return {
     tab,
+    source: sourceForWidget(tab, widget, getWidgetDefinition),
     history,
     latest,
     publishChartRuntime: () => {}
@@ -1888,7 +1899,13 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
   if (widget?.collapsed || mode === 'table' || !chart) return;
 
   if (mode === 'strike-profile') {
-    chart.update(definition.buildProfile(history, widget));
+    const now = Date.now();
+    const source = context.source;
+    const lookbacks = source?.providerKey === 'tape-contract' && widget?.config?.flowTapeDisplay === 'net'
+      && widget.config.flowTapeLookbackEnabled !== false
+      ? (flowTapeHistoryBySource.get(source.id)?.lookbacks(now, flowTapeLookbackMinutes(widget.config)) ?? [])
+      : null;
+    chart.update(definition.buildProfile(history, widget, { now, lookbacks }));
     return;
   }
 
@@ -2428,6 +2445,15 @@ async function tickTab(tabId) {
     return;
   }
 
+  const trackFlowTape = tab.providerKey === 'tape-contract' && tab.widgets.some((widget) => widget.type === 'flow-tape');
+  if (!trackFlowTape) flowTapeHistoryBySource.delete(tabId);
+  const pollSec = Math.max(1, Number(tab.providerConfig.pollSec) || 5);
+  const observeFlowTape = (history) => {
+    if (!trackFlowTape) return;
+    if (!flowTapeHistoryBySource.has(tabId)) flowTapeHistoryBySource.set(tabId, createFlowTapeHistory());
+    flowTapeHistoryBySource.get(tabId).record(history, Date.now(), pollSec);
+  };
+
   try {
     if (provider.fetchHistory) {
       if (!tab.providerConfig.directory) {
@@ -2467,6 +2493,7 @@ async function tickTab(tabId) {
       const updatedAt = formatStatusUpdateTime(point.time);
       const pending = point.stats?.pending || {};
       setTabStatus(tabId, `ok • ${tab.title} • updated=${updatedAt} • no new records • pending tape=${pending.tape ?? 0} contract=${pending.contract ?? 0}`);
+      observeFlowTape(state.historyBySource[tabId] ?? []);
       const renderStart = performance.now();
       tickTabIfActive(tabId);
       profileDuration('tick:activeRenderTrigger', renderStart, { tabId, active: isActiveTabId(tabId), noop: true });
@@ -2517,12 +2544,18 @@ async function tickTab(tabId) {
       compact: shouldCompactHistorySnapshots(tab),
       expiries: storedPoint?.byExpiry ? Object.keys(storedPoint.byExpiry).length : 0
     });
-    state.historyBySource[tab.id].push(storedPoint);
-
     const keepStart = performance.now();
     const keep = Math.max(20, Number(tab.providerConfig.keepPoints) || 200);
-    while (state.historyBySource[tab.id].length > keep) {
-      state.historyBySource[tab.id].shift();
+    const history = state.historyBySource[tabId];
+    if (trackFlowTape) {
+      // Older observations keep their exact window even after the current buffer evicts a point.
+      const nextHistory = history.slice(-Math.floor(keep) + 1);
+      nextHistory.push(storedPoint);
+      state.historyBySource[tabId] = nextHistory;
+      observeFlowTape(nextHistory);
+    } else {
+      history.push(storedPoint);
+      while (history.length > keep) history.shift();
     }
     profileDuration('tick:historyKeep', keepStart, { tabId, keep, history: state.historyBySource[tab.id].length });
 
@@ -2549,6 +2582,7 @@ async function tickTab(tabId) {
     profileDuration('tick:total', tickStart, { tabId, providerKey: tab.providerKey, history: state.historyBySource[tab.id]?.length || 0 });
   } catch (err) {
     if (!isCurrent()) return;
+    observeFlowTape(null);
     setTabStatus(tabId, `error • ${tab.title}: ${err?.message || err}`);
     profileDuration('tick:error', tickStart, { tabId, providerKey: tab.providerKey, message: err?.message || String(err) });
   } finally {
@@ -2570,6 +2604,7 @@ function stopTabPolling(tabId) {
   const timer = tabTimers.get(tabId);
   if (timer) clearInterval(timer);
   tabTimers.delete(tabId);
+  if (timer) flowTapeHistoryBySource.get(tabId)?.record(null, Date.now(), 0);
 }
 
 async function executeDataSourceCommand(tabId, command, dataSourceId) {
@@ -2628,6 +2663,7 @@ function clearActiveTabSnapshot() {
   for (const source of tab.dataSources) {
     invalidateSource(source.id);
     state.historyBySource[source.id] = [];
+    flowTapeHistoryBySource.delete(source.id);
     latestBySource.delete(source.id);
   }
   for (const widget of tab.widgets) {
@@ -2812,6 +2848,7 @@ function bindEvents() {
       const view = sourceView(tab, source, getWidgetDefinition);
       if (['apiBase', 'ticker', 'root', 'expiryStart', 'expiryEnd', 'yahooSymbol'].includes(id)) {
         state.historyBySource[source.id] = [];
+        flowTapeHistoryBySource.delete(source.id);
         latestBySource.delete(source.id);
         for (const widget of view.widgets) clearWidgetData(tab.id, widget.id);
         renderWidgets();
@@ -2900,6 +2937,7 @@ function bindDataSourceLifecycleBridge() {
     source.providerConfig = normalizeProviderConfig({ ...source.providerConfig, ...(message.partial || {}) });
     invalidateSource(source.id);
     state.historyBySource[source.id] = [];
+    flowTapeHistoryBySource.delete(source.id);
     latestBySource.delete(source.id);
     for (const widget of sourceView(tab, source, getWidgetDefinition).widgets) clearWidgetData(tab.id, widget.id);
     if (tab.id === state.activeTabId) { applyTabToForm(tab); renderWidgets(); }
