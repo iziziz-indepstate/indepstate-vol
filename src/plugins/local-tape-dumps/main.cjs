@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { Worker } = require('node:worker_threads');
 const { SCHEMA, attachTapeContractAtmPrice, normalizeTapeRecord } = require('../tape-contract-datasource/receiver.cjs');
 const { executionMs, parseSignedDeltaUsd, tapeAnalyticsForBatch } = require('../tape-contract-datasource/flow-delta.cjs');
 const { CAPTURE_ZONE, FILTER_SLUG, FILE_NAME, COLUMNS, isDate, readCsv, captureZoneForRows } = require('./format.cjs');
@@ -138,8 +139,23 @@ async function loadTapeDumpHistory({ directory, filter, startDate = '', endDate 
   return { history: snapshotHistory(trades), tradeCount: trades.length, filesRead, skipped, unsupported };
 }
 
-function activateLocalTapeDumps(context) {
-  return context.ipc.handle('local-tape-dumps:get-snapshot', (_event, config) => loadTapeDumpHistory(config));
+function loadTapeDumpHistoryInWorker(config) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(path.join(__dirname, 'archive-worker.cjs'), { workerData: config });
+    worker.once('message', ({ result, error }) => error ? reject(new Error(error)) : resolve(result));
+    worker.once('error', reject);
+    worker.once('messageerror', reject);
+    worker.once('exit', (code) => reject(new Error(`Tape dump worker exited before returning history (${code})`)));
+  });
 }
 
-module.exports = { activateLocalTapeDumps, loadTapeDumpHistory };
+function activateLocalTapeDumps(context) {
+  return context.ipc.handle('local-tape-dumps:get-snapshot', (_event, config) => {
+    const load = () => loadTapeDumpHistoryInWorker(config);
+    return context.profiler?.measure
+      ? context.profiler.measure('local-tape-dumps:get-snapshot', { filter: config?.filter }, load)
+      : load();
+  });
+}
+
+module.exports = { activateLocalTapeDumps, loadTapeDumpHistory, loadTapeDumpHistoryInWorker };

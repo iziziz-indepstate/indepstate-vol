@@ -1,8 +1,5 @@
 import { formatSkippedTrades, withUnderlying } from './option-flow-chart.js';
-import {
-  buildOptionFlowBalancedTickSeries,
-  buildOptionFlowTickSeries
-} from '../../shared/option-flow-tick-calculations.mjs';
+import { calculateFlowSeries } from '../../shared/flow-series-calculations.mjs';
 import { formatOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 
 function fmt(value, digits = 0) {
@@ -128,7 +125,10 @@ export const optionFlowTickWidget = {
   },
   buildTimeSeries: (history, widget) => {
     const cfg = { ...optionFlowTickWidget.defaultConfig, ...(widget?.config || {}) };
-    const flow = buildOptionFlowTickSeries(history, cfg);
+    return optionFlowTickWidget.formatFlowSeries(calculateFlowSeries('option-flow-tick', history, cfg), widget);
+  },
+  formatFlowSeries: (flow, widget) => {
+    const cfg = { ...optionFlowTickWidget.defaultConfig, ...(widget?.config || {}) };
     const series = applyDisplayPointWindow(flow, cfg);
     const skippedTradesSummary = formatSkippedTrades(flow.summary.rejected, flow.summary.trades);
     return withUnderlying({
@@ -176,7 +176,11 @@ export const optionFlowBalancedTickWidget = {
   },
   buildTimeSeries: (history, widget) => {
     const cfg = { ...optionFlowBalancedTickWidget.defaultConfig, ...(widget?.config || {}) };
-    const series = applyDisplayPointWindow(buildOptionFlowBalancedTickSeries(history, cfg), cfg);
+    return optionFlowBalancedTickWidget.formatFlowSeries(calculateFlowSeries('option-flow-balanced-tick', history, cfg), widget);
+  },
+  formatFlowSeries: (flow, widget) => {
+    const cfg = { ...optionFlowBalancedTickWidget.defaultConfig, ...(widget?.config || {}) };
+    const series = applyDisplayPointWindow(flow, cfg);
     return withUnderlying({
       labels: series.labels,
       datasets: series.datasets.map((dataset) => ({

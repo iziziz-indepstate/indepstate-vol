@@ -7,6 +7,37 @@ export const FLOW_TAPE_MAX_LOOKBACK_MINUTES = 60;
 
 const minuteMs = 60_000;
 const retentionMs = FLOW_TAPE_MAX_LOOKBACK_MINUTES * minuteMs;
+const chunkSize = 128;
+
+function tapeWindow(chunks, firstOffset, length) {
+  return {
+    chunks, firstOffset, length,
+    *[Symbol.iterator]() {
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        for (let j = i === 0 ? firstOffset : 0; j < chunk.length; j++) yield chunk[j];
+      }
+    }
+  };
+}
+
+function copyWindow(history) {
+  const chunks = [];
+  for (let i = 0; i < history.length; i += chunkSize) chunks.push(history.slice(i, i + chunkSize));
+  return tapeWindow(chunks, 0, history.length);
+}
+
+function appendWindow(window, last, length) {
+  const chunks = window.chunks.slice();
+  const tail = chunks.at(-1);
+  if (!tail || tail.length === chunkSize) chunks.push([last]);
+  else chunks[chunks.length - 1] = [...tail, last];
+
+  let firstOffset = window.firstOffset + window.length + 1 - length;
+  let first = 0;
+  while (firstOffset >= chunks[first].length) firstOffset -= chunks[first++].length;
+  return tapeWindow(first ? chunks.slice(first) : chunks, firstOffset, length);
+}
 
 export function normalizeFlowTapeMinutes(value, fallback) {
   if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return fallback;
@@ -21,6 +52,8 @@ export function flowTapeLookbackMinutes(config) {
 
 export function createFlowTapeHistory() {
   const observations = [];
+  let lastHistory;
+  let lastWindow;
 
   function prune(now) {
     const firstRecent = observations.findIndex(({ time }) => time > now - retentionMs);
@@ -30,11 +63,19 @@ export function createFlowTapeHistory() {
   }
 
   return {
-    record(history, time, pollSec) {
+    record(history, time, pollSec, previousHistory) {
       if (time < observations.at(-1)?.time) observations.length = 0;
       const maxAge = (2 * pollSec + 1) * 1000;
       if (time === observations.at(-1)?.time) observations.pop();
-      observations.push({ history, time, maxAge });
+      if (history && history !== lastHistory) {
+        // Live windows differ by one appended snapshot and may evict from the front.
+        // Observations share complete chunks instead of holding a copy of the session list each second.
+        lastWindow = lastWindow && previousHistory === lastHistory && history.length && history.length <= lastWindow.length + 1
+          ? appendWindow(lastWindow, history.at(-1), history.length)
+          : copyWindow(history);
+        lastHistory = history;
+      }
+      observations.push({ history: history ? lastWindow : null, time, maxAge });
       prune(time);
     },
     lookbacks(now, lookbackMinutes = flowTapeLookbackMinutes()) {

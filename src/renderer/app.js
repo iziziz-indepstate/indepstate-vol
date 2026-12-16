@@ -33,6 +33,7 @@ import {
 } from '../shared/mcp-runtime-store.mjs';
 import { trimSnapshotForWidgets } from '../shared/snapshot-trim.mjs';
 import { createFlowTapeHistory, flowTapeLookbackMinutes } from '../shared/flow-tape-history.mjs';
+import { createFlowTapeProfileClient } from './widgets/flow-tape-profile-client.mjs';
 import { captureGammaAnchor } from '../shared/gamma-flow-calculations.mjs';
 import { syncGammaFlowControls } from './widgets/gamma-flow-controls.js';
 
@@ -78,6 +79,7 @@ const tabTickInFlight = new Map();
 const sourceGenerations = new Map();
 const latestBySource = new Map();
 const flowTapeHistoryBySource = new Map();
+const flowSeriesBySource = new Map();
 const selectedSourceByTab = new Map();
 const sourceRefreshInFlight = new Set();
 const tabStatus = {};
@@ -575,16 +577,9 @@ function persist() {
   persistQueued = false;
   lastPersistStartedAt = Date.now();
   const start = performance.now();
-  const historyBySource = { ...state.historyBySource };
-  for (const tab of state.tabs) {
-    for (const source of tab.dataSources) {
-      if (source.providerKey === 'local-tape-dumps') delete historyBySource[source.id];
-    }
-  }
   window.appBridge.saveState({
     activeTabId: state.activeTabId,
-    tabs: state.tabs,
-    historyBySource
+    tabs: state.tabs
   }).catch((err) => {
     console.warn('Failed to persist dashboard state', err);
   }).finally(() => {
@@ -618,20 +613,6 @@ function saveRawSnapshotDeferred(payload) {
       }))
       .catch((err) => console.warn('Failed to save raw snapshot', err));
   }, 750);
-}
-
-function persistHistoryPoint(tabId, point, keep) {
-  if (typeof window.appBridge.appendHistoryPoint !== 'function') {
-    schedulePersist();
-    return;
-  }
-  const start = performance.now();
-  window.appBridge.appendHistoryPoint({ tabId: viewForSourceId(tabId)?.tabId, dataSourceId: tabId, point, keep })
-    .then(() => profileDuration('persist:appendHistoryPoint', start, { tabId, keep }))
-    .catch((err) => {
-      console.warn('Failed to persist history point', err);
-      schedulePersist();
-    });
 }
 
 function persistUiState() {
@@ -943,6 +924,11 @@ function closeRenameTabModal() {
 function destroyCharts() {
   chartGeneration += 1;
   chartCreations.clear();
+  for (const { client, request } of flowSeriesBySource.values()) {
+    request?.abort();
+    client.destroy();
+  }
+  flowSeriesBySource.clear();
   for (const { chart, definition, widget, eventPort, flowTapeRefresh } of chartInstances.values()) {
     flowTapeRefresh?.abort();
     if (chart && typeof chart.destroy === 'function') chart.destroy();
@@ -1909,6 +1895,39 @@ function createWidgetRefreshContext(tab = activeTab(), widget) {
   };
 }
 
+function flowSeriesRequest({ tab, source, history }) {
+  const specs = tab.widgets.flatMap((widget) => {
+    const definition = getWidgetDefinition(widget.type);
+    if (widget.collapsed || !definition?.formatFlowSeries
+      || sourceForWidget(tab, widget, getWidgetDefinition)?.id !== source.id) return [];
+    return [{ id: widget.id, type: widget.type, config: { ...definition.defaultConfig, ...widget.config } }];
+  });
+
+  const settings = JSON.stringify(specs);
+  let batch = flowSeriesBySource.get(source.id);
+  if (!batch) {
+    batch = { client: createFlowTapeProfileClient({ analytics: true }) };
+    flowSeriesBySource.set(source.id, batch);
+  }
+  if (batch.settings !== settings) {
+    batch.request?.abort();
+    batch.request = new AbortController();
+  } else if (batch.history === history) {
+    return batch.result;
+  }
+  batch.settings = settings;
+  batch.history = history;
+  const { signal } = batch.request;
+  const started = performance.now();
+  batch.result = batch.client.buildSeries(history, specs, signal)
+    .then((result) => {
+      if (signal.aborted || !result) return null;
+      profileDuration('flowSeries:build', started, { sourceId: source.id, widgets: specs.length, snapshots: history.length });
+      return result;
+    });
+  return batch.result;
+}
+
 async function refreshChartEntry(entry, context = createWidgetRefreshContext(activeTab(), entry?.widget)) {
   const profileStart = performance.now();
   if (!entry || !context) return;
@@ -2132,7 +2151,24 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
   }
 
   if (mode === 'timeseries-custom' && typeof definition.buildTimeSeries === 'function') {
-    const series = definition.buildTimeSeries(history, widget);
+    let series;
+    let flowSeries;
+    let renderStart = profileStart;
+    if (definition.formatFlowSeries && context.source && history.length) {
+      try {
+        const result = await flowSeriesRequest(context);
+        if (!result || chartInstances.get(widget.id) !== entry || widget.collapsed) return;
+        const calculated = result[widget.id];
+        if (!calculated || calculated === entry.flowSeries) return;
+        renderStart = performance.now();
+        series = definition.formatFlowSeries(calculated, widget);
+        flowSeries = calculated;
+      } catch (error) {
+        if (chartInstances.get(widget.id) !== entry || widget.collapsed) return;
+        console.warn('Flow series worker failed, using renderer calculation', error);
+      }
+    }
+    series ??= definition.buildTimeSeries(history, widget);
     chart.data.labels = Array.isArray(series?.labels) ? series.labels : [];
     chart.data.datasets = (Array.isArray(series?.datasets) ? series.datasets : []).map((dataset, idx) => ({
       ...dataset,
@@ -2158,8 +2194,9 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
     chart.options.plugins.title.text = series?.title || '';
     applyHiddenSnapshotSeriesLabels(widget, chart);
     chart.update('none');
+    entry.flowSeries = flowSeries;
     publishChartRuntime(entry, series?.title || '');
-    profileDuration('refreshChartEntry', profileStart, {
+    profileDuration('refreshChartEntry', renderStart, {
       widgetId: widget?.id,
       type: widget?.type,
       mode,
@@ -2482,10 +2519,10 @@ async function tickTab(tabId) {
   const trackFlowTape = tab.providerKey === 'tape-contract' && tab.widgets.some((widget) => widget.type === 'flow-tape');
   if (!trackFlowTape) flowTapeHistoryBySource.delete(tabId);
   const pollSec = Math.max(1, Number(tab.providerConfig.pollSec) || 5);
-  const observeFlowTape = (history) => {
+  const observeFlowTape = (history, previousHistory) => {
     if (!trackFlowTape) return;
     if (!flowTapeHistoryBySource.has(tabId)) flowTapeHistoryBySource.set(tabId, createFlowTapeHistory());
-    flowTapeHistoryBySource.get(tabId).record(history, Date.now(), pollSec);
+    flowTapeHistoryBySource.get(tabId).record(history, Date.now(), pollSec, previousHistory);
   };
 
   try {
@@ -2586,7 +2623,7 @@ async function tickTab(tabId) {
       const nextHistory = history.slice(-Math.floor(keep) + 1);
       nextHistory.push(storedPoint);
       state.historyBySource[tabId] = nextHistory;
-      observeFlowTape(nextHistory);
+      observeFlowTape(nextHistory, history);
     } else {
       history.push(storedPoint);
       while (history.length > keep) history.shift();
@@ -2610,9 +2647,6 @@ async function tickTab(tabId) {
         `ok • ${tab.title} • updated=${updatedAt} • px=${point.px?.toFixed(3) ?? 'n/a'} • lower=${point.lower ?? 'n/a'} upper=${point.upper ?? 'n/a'}${placeholderStatus}`
       );
     }
-    const persistStart = performance.now();
-    persistHistoryPoint(tab.id, storedPoint, keep);
-    profileDuration('tick:persistHistoryPointEnqueue', persistStart, { tabId });
     profileDuration('tick:total', tickStart, { tabId, providerKey: tab.providerKey, history: state.historyBySource[tab.id]?.length || 0 });
   } catch (err) {
     if (!isCurrent()) return;

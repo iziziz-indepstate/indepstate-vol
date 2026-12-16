@@ -30,7 +30,7 @@ function harness(fetchers = {}) {
     getTradingViewSnapshot: async () => { calls.push('tradingview'); return point('tradingview'); },
     getTheBlockSnapshot: async () => { calls.push('theblock'); return point('theblock'); },
     getDataSourceSnapshot: async () => { calls.push('tape-contract'); return point('tape-contract'); },
-    saveRawSnapshot: async () => {}, saveUiState: async () => {}, appendHistoryPoint: async () => {},
+    saveRawSnapshot: async () => {}, saveUiState: async () => {},
     syncDataSources: async () => ({}), ...fetchers
   };
   let seq = 0;

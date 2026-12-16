@@ -300,10 +300,7 @@ app.whenReady().then(async () => {
     persistedState = {
       ...current,
       activeTabId: state?.activeTabId || current.activeTabId,
-      tabs: Array.isArray(state?.tabs) ? state.tabs : current.tabs,
-      historyBySource: state?.historyBySource && typeof state.historyBySource === 'object'
-        ? state.historyBySource
-        : (current.historyBySource || {})
+      tabs: Array.isArray(state?.tabs) ? state.tabs : current.tabs
     };
     cancelScheduledStateSave();
     harScheduler.sync();
@@ -386,34 +383,6 @@ app.whenReady().then(async () => {
       tabs: Array.isArray(persistedState?.tabs) ? persistedState.tabs.length : 0
     }, () => saveUiState(app.getPath('userData'), persistedState));
     return { ok: true };
-  });
-
-  ipcMain.handle('state:append-history-point', async (_evt, payload) => {
-    const tabId = payload?.dataSourceId || payload?.tabId;
-    if (!tabId) return { ok: false, error: 'tabId is required' };
-    const current = persistedState || loadState(app.getPath('userData'), DEFAULT_STATE);
-    const historyBySource = {
-      ...(current.historyBySource || {})
-    };
-    const rows = Array.isArray(historyBySource[tabId]) ? [...historyBySource[tabId]] : [];
-    rows.push(payload.point);
-    const keep = Math.max(20, Number(payload.keep) || 200);
-    while (rows.length > keep) rows.shift();
-    historyBySource[tabId] = rows;
-    persistedState = {
-      ...current,
-      historyBySource
-    };
-    profiler.push({
-      name: 'state:append-history-point',
-      detail: {
-        tabId,
-        keep,
-        history: rows.length
-      },
-      durationMs: 0
-    });
-    return { ok: true, history: rows.length };
   });
 
   ipcMain.handle('raw-snapshot:save', async (_evt, payload) => {

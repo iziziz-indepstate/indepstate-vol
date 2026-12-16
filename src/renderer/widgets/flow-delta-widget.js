@@ -1,4 +1,4 @@
-import { buildFlowDeltaSeries } from '../../shared/flow-delta-series.mjs';
+import { calculateFlowSeries } from '../../shared/flow-series-calculations.mjs';
 import { formatSkippedTrades } from './option-flow-chart.js';
 
 const dollars = new Intl.NumberFormat('en-US', {
@@ -53,14 +53,14 @@ export const flowDeltaWidget = {
   defaultConfig: { flowDeltaScope: 'all', flowDeltaView: 'total', flowDeltaRthOnly: true },
   controls: { flowDeltaScope: true, flowDeltaView: true, flowDeltaRthOnly: true },
   buildTimeSeries(history, widget) {
+    return flowDeltaWidget.formatFlowSeries(calculateFlowSeries('flow-delta', history, widget?.config ?? {}), widget);
+  },
+  formatFlowSeries({ points, trades, rejected, unclassified, zeroDte }, widget) {
     const scope = widget?.config?.flowDeltaScope;
     const split = widget?.config?.flowDeltaView === 'split';
     const compare = scope === 'compare';
-    const options = { rthOnly: widget?.config?.flowDeltaRthOnly !== false };
-    const { points, trades, rejected, unclassified } = buildFlowDeltaSeries(history, scope, options);
     const visiblePoints = split ? points.filter((point) => point.put != null) : points;
     const showDate = visiblePoints[0]?.date !== visiblePoints.at(-1)?.date;
-    const zeroDte = compare ? buildFlowDeltaSeries(history, '0dte', options).points : [];
     const allSummary = describeTotal(points.at(-1), split);
     const totals = compare
       ? [`0DTE ${describeTotal(zeroDte.at(-1)?.date === points.at(-1)?.date ? zeroDte.at(-1) : null, split)}`, `All ${allSummary}`]

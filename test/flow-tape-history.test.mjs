@@ -24,9 +24,9 @@ test('lookbacks retain the historical rolling window and report interruptions se
   observations.record(null, start + 10 * minute, 5);
   observations.record(currentWindow, start + 20 * minute, 5);
 
-  assert.deepEqual(observations.lookbacks(start + 30 * minute).map(({ history }) => history),
+  assert.deepEqual(observations.lookbacks(start + 30 * minute).map(({ history }) => history && [...history]),
     [currentWindow, null, previousWindow]);
-  assert.deepEqual(observations.lookbacks(start + 30 * minute + 7_000).map(({ history }) => history),
+  assert.deepEqual(observations.lookbacks(start + 30 * minute + 7_000).map(({ history }) => history && [...history]),
     [currentWindow, null, previousWindow]);
   assert.deepEqual(observations.lookbacks(start + 30 * minute + 12_000).map(({ history }) => history),
     [null, null, null]);
@@ -74,10 +74,30 @@ test('lookback settings keep their color and use history beyond the default 30 m
   observations.record(histories[2], start, 5);
   observations.record(histories[1], now - 15 * minute, 5);
   observations.record(histories[0], now - 5 * minute, 5);
-  assert.deepEqual(observations.lookbacks(now, minutes), minutes.map((value, index) => ({
+  assert.deepEqual(observations.lookbacks(now, minutes).map(({ time, history }) => ({ time, history: [...history] })),
+    minutes.map((value, index) => ({
     time: now - value * minute, history: histories[index]
   })));
   assert.equal(observations.lookbacks(now, [0, 15, 60])[0], null);
+});
+
+test('rolling lookbacks share completed chunks while retaining exact windows across front eviction', () => {
+  const observations = createFlowTapeHistory();
+  const initial = Array.from({ length: 300 }, (_, i) => ({ index: i }));
+  let latest = initial;
+  observations.record(initial, start, 1);
+  const firstView = observations.lookbacks(start + minute, [1])[0].history;
+  for (let index = 300; index < 560; index++) {
+    const previous = latest;
+    latest = [...previous.slice(1), { index }];
+    observations.record(latest, start + (index - 299) * 1000, 1, previous);
+    if (index === 300) {
+      const second = observations.lookbacks(start + minute + 1000, [1])[0].history;
+      assert.equal(firstView.chunks[1], second.chunks[1]);
+    }
+  }
+  assert.deepEqual([...firstView], initial);
+  assert.deepEqual([...observations.lookbacks(start + minute + 260_000, [1])[0].history], latest);
 });
 
 test('lookback toggle and zero intervals hide historical values and labels', () => {

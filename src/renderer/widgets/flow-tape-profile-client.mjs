@@ -1,15 +1,23 @@
 import { flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
 
 const recordsPerMessage = 1024;
+const snapshotsPerMessage = 128;
 const uploadSliceMs = 5;
 
-function projectTrade(trade, historical) {
+function projectTrade(trade, historical, analytics) {
   if (!trade) return null;
   const { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration } = trade;
   const projected = { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration };
-  if (historical) {
-    const { executionDate, executed_at, timestamp, flowDelta } = trade;
-    Object.assign(projected, { executionDate, executed_at, timestamp, flowDelta: flowDelta && { ms: flowDelta.ms, date: flowDelta.date } });
+  if (historical || analytics) {
+    const { executionDate, executed_at, timestamp } = trade;
+    Object.assign(projected, { executionDate, executed_at, timestamp });
+  }
+  if (analytics) {
+    const { underlying_price, executionTimeMs, condition_flag, flowDelta } = trade;
+    Object.assign(projected, { underlying_price, executionTimeMs, condition_flag, flowDelta });
+  } else if (historical && trade.flowDelta) {
+    const { ms, date } = trade.flowDelta;
+    projected.flowDelta = { ms, date };
   }
   return projected;
 }
@@ -18,7 +26,7 @@ function yieldToRenderer() {
   return globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-export function createFlowTapeProfileClient() {
+export function createFlowTapeProfileClient({ analytics = false } = {}) {
   const worker = new Worker(new URL('./flow-tape-worker.mjs', import.meta.url), { type: 'module' });
   const ids = new WeakMap();
   let nextId = 0;
@@ -63,7 +71,7 @@ export function createFlowTapeProfileClient() {
     waiting?.resolve(lastProfile);
   });
 
-  async function calculate({ history, config, options, signal }) {
+  async function calculate({ history, config, options, series, signal }) {
     const stopped = () => {
       if (failure) throw failure;
       return closed || signal.aborted;
@@ -90,31 +98,43 @@ export function createFlowTapeProfileClient() {
         return { time: view.time, history: describeWindow(view.history) };
       }) ?? null : null;
     let sliceStart = performance.now();
+    let chunks = [];
+    let recordCount = 0;
+    function upload() {
+      if (!chunks.length) return;
+      worker.postMessage({ kind: 'upload', chunks });
+      for (const { id, complete } of chunks) {
+        if (complete) uploaded.add(id);
+      }
+      chunks = [];
+      recordCount = 0;
+    }
+
     for (const [id, point] of needed) {
       if (uploaded.has(id)) continue;
-      if (performance.now() - sliceStart >= uploadSliceMs) {
-        await yieldToRenderer();
-        if (stopped()) return null;
-        sliceStart = performance.now();
-      }
-      const { provider, time, px, historical } = point;
-      worker.postMessage({ kind: 'snapshot', id, snapshot: { provider, time, px, historical } });
+      const { provider, time, px, historical, gammaClock, atmSource } = point;
       const records = point.tape?.records ?? [];
-      for (let offset = 0; offset < records.length; offset += recordsPerMessage) {
-        const batch = records.slice(offset, offset + recordsPerMessage).map((trade) => projectTrade(trade, historical));
-        worker.postMessage({ kind: 'records', id, records: batch });
+      for (let offset = 0; offset === 0 || offset < records.length; offset += recordsPerMessage) {
+        const end = offset + recordsPerMessage;
+        const batch = records.slice(offset, end).map((trade) => projectTrade(trade, historical, analytics));
+        if (recordCount + batch.length > recordsPerMessage) upload();
+        const snapshot = offset === 0 ? { provider, time, px, historical, gammaClock, atmSource } : null;
+        chunks.push({ id, snapshot, records: batch, complete: end >= records.length });
+        recordCount += batch.length;
+        if (recordCount >= recordsPerMessage || chunks.length >= snapshotsPerMessage) upload();
         if (performance.now() - sliceStart >= uploadSliceMs) {
+          upload();
           await yieldToRenderer();
           if (stopped()) return null;
           sliceStart = performance.now();
         }
       }
-      uploaded.add(id);
     }
+    upload();
 
     const profile = await new Promise((resolve, reject) => {
       waiting = { resolve, reject };
-      worker.postMessage({ kind: 'profile', history: current, lookbacks, config, now: options.now });
+      worker.postMessage({ kind: 'profile', history: current, lookbacks, config, now: options.now, series });
     });
     waiting = null;
     if (closed) return null;
@@ -137,14 +157,21 @@ export function createFlowTapeProfileClient() {
     running = false;
   }
 
+  function enqueue(job) {
+    if (closed) return failure ? Promise.reject(failure) : Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+      queued?.resolve(null);
+      queued = { ...job, resolve, reject };
+      if (!running) void runQueue();
+    });
+  }
+
   return {
     build(history, config, options, signal) {
-      if (closed) return failure ? Promise.reject(failure) : Promise.resolve(null);
-      return new Promise((resolve, reject) => {
-        queued?.resolve(null);
-        queued = { history, config: { ...config }, options, signal, resolve, reject };
-        if (!running) void runQueue();
-      });
+      return enqueue({ history, config: { ...config }, options, signal });
+    },
+    buildSeries(history, series, signal) {
+      return enqueue({ history, config: {}, options: {}, series, signal });
     },
     destroy() {
       if (!closed) close();

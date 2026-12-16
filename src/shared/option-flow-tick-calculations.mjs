@@ -174,13 +174,13 @@ function balancesFromTotals(totals) {
   };
 }
 
-function windowTotals(points, pointIdx, windowMinutes) {
+function windowTotals(points, pointIdx, windowMinutes, startIdx) {
   const currentMs = points[pointIdx]?.timeMs;
   if (!Number.isFinite(currentMs)) return { ...points[pointIdx]?.increments };
 
   const fromMs = currentMs - (windowMinutes * 60 * 1000);
   const totals = emptySeriesValues();
-  for (let idx = 0; idx <= pointIdx; idx += 1) {
+  for (let idx = startIdx; idx <= pointIdx; idx += 1) {
     const point = points[idx];
     if (!Number.isFinite(point?.timeMs)) continue;
     if (point.timeMs < fromMs || point.timeMs > currentMs) continue;
@@ -266,8 +266,15 @@ function applyFlowDisplayMode(meta, config = {}) {
     }));
   }
 
+  const chronological = meta.every(({ timeMs }, i) =>
+    Number.isFinite(timeMs) && (!i || meta[i - 1].timeMs <= timeMs));
+  let first = 0;
   return meta.map((point, idx) => {
-    const displayTotals = windowTotals(meta, idx, windowMinutes);
+    if (chronological) {
+      const cutoff = point.timeMs - windowMinutes * 60_000;
+      while (meta[first].timeMs < cutoff) first++;
+    }
+    const displayTotals = windowTotals(meta, idx, windowMinutes, first);
     return {
       ...point,
       displayMode,

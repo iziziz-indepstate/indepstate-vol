@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { loadTapeDumpHistory } = require('../src/plugins/local-tape-dumps/main.cjs');
+const { activateLocalTapeDumps, loadTapeDumpHistory } = require('../src/plugins/local-tape-dumps/main.cjs');
 
 const header = 'timestamp,timezone,underlying,expiration,strike,call_put,trade_price,size/contracts,premium,bid,ask,mid,underlying_price,aggressor/buy_sell,condition/flag,trade_id/sequence,complex_order_id,exchange,IV,delta,gamma,oi,tape_id';
 
@@ -18,6 +18,18 @@ async function archive(t, files) {
   await Promise.all(Object.entries(files).map(([name, csv]) => fs.writeFile(path.join(directory, name), csv)));
   return { directory, filter: 'weekly-50k' };
 }
+
+test('the archive IPC handler loads tape in a worker and preserves validation errors', async (t) => {
+  const date = '2026-12-10';
+  const folder = await archive(t, { '2026-12-11-weekly-50k-flow.csv': `${header}\n${trade(date, '16:41:11', 'trade')}` });
+  let load;
+  activateLocalTapeDumps({ ipc: { handle(channel, handler) {
+    assert.equal(channel, 'local-tape-dumps:get-snapshot');
+    load = handler;
+  } } });
+  assert.deepEqual(await load(null, folder), await loadTapeDumpHistory(folder));
+  await assert.rejects(load(null, { ...folder, startDate: 'invalid' }), /valid trade date range/);
+});
 
 test('reads execution dates, normalizes current CSV, and merges repeated captures', async (t) => {
   const folder = await archive(t, {

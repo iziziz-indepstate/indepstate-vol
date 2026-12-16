@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { createFlowTapeProfileClient } from '../src/renderer/widgets/flow-tape-profile-client.mjs';
 import { calculateFlowTapeWidgetProfile, finishFlowTapeCalculation } from '../src/shared/flow-tape-profile.mjs';
+import { calculateFlowSeries } from '../src/shared/flow-series-calculations.mjs';
 
 test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the new rolling batch', async (t) => {
   const sent = [];
@@ -24,7 +25,14 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
     }
 
     postMessage(data) {
-      sent.push(data.kind);
+      if (data.kind === 'upload') {
+        for (const { snapshot, records } of data.chunks) {
+          if (snapshot) sent.push('snapshot');
+          if (records.length) sent.push('records');
+        }
+      } else {
+        sent.push(data.kind);
+      }
       this.thread.postMessage(data);
     }
 
@@ -68,4 +76,20 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   assert.deepEqual(result, expected(rolling, changed));
   assert.equal(sent.filter((kind) => kind === 'snapshot').length, 1);
   assert.equal(sent.filter((kind) => kind === 'records').length, 1);
+
+  const analytics = createFlowTapeProfileClient({ analytics: true });
+  t.after(() => analytics.destroy());
+  const batch = [snapshot([
+    { ...trade, underlying_price: 7000, executionTimeMs: now, executionDate: expiration,
+      flowDelta: { date: expiration, ms: now, amount: 125, zeroDte: true, rth: true } },
+    { ...trade, strike: 7010, condition_flag: 'FLAG', executionTimeMs: now - 60_000,
+      flowDelta: { date: expiration, ms: now - 60_000, amount: -200, zeroDte: false, rth: false } }
+  ], true)];
+  const specs = [
+    { id: 'a', type: 'flow-delta', config: { flowDeltaScope: 'compare', flowDeltaRthOnly: false } },
+    { id: 'b', type: 'option-flow-tick', config: { strikeWindow: 'ALL', excludeFlaggedTrades: true, flowDisplayMode: 'ma-3m' } },
+    { id: 'c', type: 'option-flow-balanced-tick', config: { strikeWindow: 'ALL' } }
+  ];
+  assert.deepEqual(await analytics.buildSeries(batch, specs, signal()),
+    Object.fromEntries(specs.map(({ id, type, config }) => [id, calculateFlowSeries(type, batch, config)])));
 });

@@ -1,4 +1,5 @@
 import { calculateFlowTapeWidgetProfile, finishFlowTapeCalculation } from '../../shared/flow-tape-profile.mjs';
+import { calculateFlowSeries } from '../../shared/flow-series-calculations.mjs';
 
 const widget = { config: {} };
 const snapshots = new Map();
@@ -6,12 +7,11 @@ let windows = new Map();
 let lastProfile;
 
 self.addEventListener('message', ({ data }) => {
-  if (data.kind === 'snapshot') {
-    snapshots.set(data.id, { ...data.snapshot, tape: { records: [] } });
-    return;
-  }
-  if (data.kind === 'records') {
-    snapshots.get(data.id).tape.records.push(...data.records);
+  if (data.kind === 'upload') {
+    for (const { id, snapshot, records } of data.chunks) {
+      if (snapshot) snapshots.set(id, { ...snapshot, tape: { records: [] } });
+      snapshots.get(id).tape.records.push(...records);
+    }
     return;
   }
 
@@ -30,7 +30,9 @@ self.addEventListener('message', ({ data }) => {
     const lookbacks = data.lookbacks?.map((view) => view && {
       time: view.time, history: readWindow(view.history)
     }) ?? null;
-    const profile = finishFlowTapeCalculation(calculateFlowTapeWidgetProfile(history, widget, { now: data.now, lookbacks }));
+    const profile = data.series
+      ? Object.fromEntries(data.series.map(({ id, type, config }) => [id, calculateFlowSeries(type, history, config)]))
+      : finishFlowTapeCalculation(calculateFlowTapeWidgetProfile(history, widget, { now: data.now, lookbacks }));
     windows = nextWindows;
     const retained = new Set([data.history, ...(data.lookbacks ?? []).map((view) => view?.history)]
       .flatMap((window) => window?.snapshots ?? []));

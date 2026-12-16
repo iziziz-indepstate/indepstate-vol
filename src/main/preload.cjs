@@ -4,7 +4,6 @@ contextBridge.exposeInMainWorld('appBridge', {
   loadState: () => ipcRenderer.invoke('state:load'),
   saveState: (state) => ipcRenderer.invoke('state:save', state),
   saveUiState: (uiState) => ipcRenderer.invoke('state:save-ui', uiState),
-  appendHistoryPoint: (payload) => ipcRenderer.invoke('state:append-history-point', payload),
   saveRawSnapshot: (payload) => ipcRenderer.invoke('raw-snapshot:save', payload),
   saveSkewHistory: (payload) => ipcRenderer.invoke('skew-history:save', payload),
   loadSkewHistory: (params) => ipcRenderer.invoke('skew-history:load', params),
