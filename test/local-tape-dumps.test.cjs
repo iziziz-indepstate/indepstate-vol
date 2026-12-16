@@ -167,38 +167,35 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
   const { history: secondDay } = await loadTapeDumpHistory(source.providerConfig);
   assert.equal(definition.buildProfile(secondDay, widget).rows[0].call.net, -40);
 
-  const host = { innerHTML: '' };
-  const chart = definition.createChart(host);
-  chart.update(profile);
-  assert.match(host.innerHTML, /Spot 7,027\.50/);
-  assert.match(host.innerHTML, /--spot-position:37\.5%/);
-  assert.match(host.innerHTML, /Call BUY 120 contracts · Matched 40 · Net \+80/);
-  assert.match(host.innerHTML, /Put SELL 80 contracts · Matched 20 · Net -60/);
-
-  chart.update(filtered);
-  assert.match(host.innerHTML, /Spot 7,027\.50/);
-  assert.doesNotMatch(host.innerHTML, /--spot-position/);
+  const { prepareFlowTapeChart } = await import('../src/renderer/widgets/flow-tape-widget.js');
+  const { tapeBarDetail, optionTypes } = await import('../src/renderer/widgets/flow-tape-plot.mjs');
+  const gross = prepareFlowTapeChart(profile);
+  assert.equal(profile.spot, 7027.5);
+  assert.equal(gross.position, 0.375);
+  assert.equal(tapeBarDetail(gross.rows[1], optionTypes[0], 'buy', false), 'Call BUY 120 contracts · Matched 40 · Net +80');
+  assert.equal(tapeBarDetail(gross.rows[1], optionTypes[1], 'sell', false), 'Put SELL 80 contracts · Matched 20 · Net -60');
+  assert.equal(filtered.spot, 7027.5);
+  assert.equal(prepareFlowTapeChart(filtered).position, null);
 
   const netWidget = { config: { flowTapeDisplay: 'net' } };
   const netProfile = definition.buildProfile(history, netWidget);
   assert.deepEqual(definition.buildProfile([...live, live[0]], netWidget), netProfile);
-  chart.update(netProfile);
-  assert.match(host.innerHTML, /--spot-position:37\.5%/);
-  assert.match(host.innerHTML, /Call NET \+80 contracts/);
-  assert.match(host.innerHTML, /Put NET -60 contracts/);
-  assert.doesNotMatch(host.innerHTML, /class="flow-tape-(matched|legend-matched)"/);
-  assert.equal((host.innerHTML.match(/class="flow-tape-bar"/g) ?? []).length, 3);
-  assert.deepEqual(chart.data.datasets.map(({ label, data }) => ({ label, data })), [
+  const net = prepareFlowTapeChart(netProfile);
+  assert.equal(net.position, 0.375);
+  assert.equal(tapeBarDetail(net.rows[1], optionTypes[0], 'buy', true), 'Call NET +80 contracts');
+  assert.equal(tapeBarDetail(net.rows[1], optionTypes[1], 'sell', true), 'Put NET -60 contracts');
+  assert.equal(tapeBarDetail(net.rows[1], optionTypes[1], 'buy', true), '');
+  assert.deepEqual(net.data.datasets.map(({ label, data }) => ({ label, data })), [
     { label: 'Call NET', data: [null, 80] },
     { label: 'Put NET', data: [-15, -60] }
   ]);
   const buy = { strike: 7020, call_put: 'CALL', size_contracts: 120, aggressor_buy_sell: 'BUY' };
   const sell = { ...buy, aggressor_buy_sell: 'SELL' };
-  chart.update(definition.buildProfile([{ provider: 'tape-contract', tape: { records: [buy, sell] } }], netWidget));
-  assert.deepEqual(chart.data.labels, []);
-  assert.match(host.innerHTML, /No net volume/);
+  const balanced = prepareFlowTapeChart(definition.buildProfile([{ provider: 'tape-contract', tape: { records: [buy, sell] } }], netWidget));
+  assert.deepEqual(balanced.data.labels, []);
+  assert.match(balanced.emptyText, /No net volume/);
 
-  chart.update(definition.buildProfile([], widget));
-  assert.match(host.innerHTML, /No tape trades/);
-  assert.doesNotMatch(host.innerHTML, /flow-tape-spot/);
+  const noTrades = definition.buildProfile([], widget);
+  assert.match(prepareFlowTapeChart(noTrades).emptyText, /No tape trades/);
+  assert.equal(noTrades.spot, null);
 });

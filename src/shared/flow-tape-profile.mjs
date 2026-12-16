@@ -1,4 +1,7 @@
 import { isZeroDte, newYorkDate } from './option-flow-tick-calculations.mjs';
+import { flowTapeLookbackMinutes } from './flow-tape-history.mjs';
+
+const profilesByWidget = new WeakMap();
 
 function positiveNumber(value) {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
@@ -125,4 +128,49 @@ function* filter({ profile, crossStrikeDuplicate }, history, today, min, max) {
   const maxVolume = rows.reduce((max, { call, put }) =>
     Math.max(max, call?.buy ?? 0, call?.sell ?? 0, put?.buy ?? 0, put?.sell ?? 0), 0);
   return { rows, maxVolume, spot: profile.spot };
+}
+
+export function* calculateFlowTapeWidgetProfile(history, widget, { now = Date.now(), lookbacks = null } = {}) {
+  const config = { ...widget?.config };
+  const netMode = config?.flowTapeDisplay === 'net';
+  const previous = profilesByWidget.get(widget);
+  const { read, windows } = createFlowTapeProfileReader(config, previous?.windows);
+  const profile = yield* read(history, now);
+  const lookbackMinutes = flowTapeLookbackMinutes(config);
+  const showHistory = netMode && lookbacks != null && config?.flowTapeLookbackEnabled !== false && lookbackMinutes.some(Boolean);
+  const historicalProfiles = [];
+  if (showHistory) {
+    for (const [index, minutes] of lookbackMinutes.entries()) {
+      const view = lookbacks[index];
+      historicalProfiles.push(minutes && view?.history ? yield* read(view.history, view.time) : null);
+    }
+  }
+  if (previous?.profile === profile && previous.netMode === netMode
+      && historicalProfiles.length === previous.historicalProfiles.length
+      && historicalProfiles.every((past, index) => past === previous.historicalProfiles[index]
+        && lookbackMinutes[index] === previous.lookbackMinutes[index])) {
+    return previous.result;
+  }
+
+  let result = { ...profile, netMode };
+  if (showHistory) {
+    const rows = new Map(profile.rows.map((row) => [row.strike, { ...row }]));
+    const historicalRows = historicalProfiles.map((past) => {
+      if (!past) return null;
+      for (const { strike } of past.rows) {
+        if (!rows.has(strike)) rows.set(strike, { strike, call: null, put: null });
+      }
+      return new Map(past.rows.map((row) => [row.strike, row]));
+    });
+    for (const row of rows.values()) {
+      row.history = historicalRows.map((byStrike) => {
+        if (!byStrike) return null;
+        const past = byStrike.get(row.strike);
+        return { call: past?.call?.net ?? 0, put: past?.put?.net ?? 0 };
+      });
+    }
+    result = { ...result, lookbackMinutes, rows: [...rows.values()].sort((a, b) => b.strike - a.strike) };
+  }
+  if (widget) profilesByWidget.set(widget, { windows, profile, netMode, historicalProfiles, lookbackMinutes, result });
+  return result;
 }

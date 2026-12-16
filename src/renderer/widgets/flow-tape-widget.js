@@ -1,311 +1,382 @@
-import { createFlowTapeProfileReader, finishFlowTapeCalculation } from '../../shared/flow-tape-profile.mjs';
+import { calculateFlowTapeWidgetProfile, finishFlowTapeCalculation } from '../../shared/flow-tape-profile.mjs';
 import { FLOW_TAPE_DOTS, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
+import { createFlowTapeProfileClient } from './flow-tape-profile-client.mjs';
 
-const contracts = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
-const compactContracts = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
+import {
+  createFlowTapePlot, formatContracts, formatNet, hasTapeDots, optionTypes, sides, tapeBarDetail, tapeNetScale, tapeSpotPosition
+} from './flow-tape-plot.mjs';
+
 const spotPrice = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const optionTypes = [
-  { key: 'call', label: 'Call', color: '#f97316' },
-  { key: 'put', label: 'Put', color: '#3b82f6' }
-];
-const sides = ['sell', 'buy'];
-const profilesByWidget = new WeakMap();
 
-function formatNet(value) {
-  if (value == null) return '—';
-  return `${value > 0 ? '+' : ''}${contracts.format(value === 0 ? 0 : value)}`;
+function currentDetails(row, netMode) {
+  return optionTypes.flatMap((type) => sides.map((side) => tapeBarDetail(row, type, side, netMode))).filter(Boolean);
 }
 
-function hasHistoricalNet(history) {
-  return history?.some((entry) => entry?.call || entry?.put) ?? false;
+function currentTooltip(row, netMode, bar) {
+  const details = bar == null ? currentDetails(row, netMode)
+    : [tapeBarDetail(row, optionTypes[Math.floor(bar / sides.length)], sides[bar % sides.length], netMode)];
+  return `<strong>${formatContracts(row.strike)}</strong>${details.map((detail) => `<div>${detail}</div>`).join('')}`;
 }
 
-function renderLane(strike, type, volume, maxVolume, { netMode, history, showDots }) {
-  const netValue = volume?.net ?? 0;
-  const bars = sides.map((side) => {
-    const total = netMode ? netValue * (side === 'sell' ? -1 : 1) : volume?.[side] ?? 0;
-    if (total <= 0) return '<div class="flow-tape-half"></div>';
-    const width = 80 * total / maxVolume;
-    const matched = netMode ? 0 : volume.matched;
-    const matchedWidth = 100 * matched / total;
-    const label = total >= 1000 ? compactContracts.format(total) : contracts.format(total);
-    let attributes = 'aria-hidden="true"';
-    if (!history) {
-      const name = `${contracts.format(strike)} ${type.label}`;
-      const net = formatNet(netValue);
-      const detail = netMode ? `${name} NET ${net} contracts`
-        : `${name} ${side.toUpperCase()} ${contracts.format(total)} contracts · Matched ${contracts.format(matched)} · Net ${net}`;
-      attributes = `tabindex="0" role="img" aria-label="${detail}" title="${detail}"`;
-    }
-    return `<div class="flow-tape-half" style="--volume-width:${width}%">
-      <div class="flow-tape-bar${matched === total ? ' flow-tape-bar-matched' : ''}" ${attributes} style="--matched-width:${matchedWidth}%">
-        ${matched > 0 ? '<span class="flow-tape-matched"></span>' : ''}
-      </div>
-      <span class="flow-tape-volume" aria-hidden="true">${label}</span>
-    </div>`;
-  }).join('');
-  const dots = showDots ? history.map((values, index) => {
-    const value = values?.[type.key];
-    if (value == null) return '';
-    const position = 50 + 40 * value / maxVolume;
-    return `<span class="flow-tape-dot flow-tape-age-${FLOW_TAPE_DOTS[index].color}" style="--dot-position:${position}%" aria-hidden="true"></span>`;
-  }).join('') : '';
-  return `<div class="flow-tape-lane" style="--option-color:${type.color}">${bars}${dots}</div>`;
-}
-
-function renderTooltip({ strike, history }, lookbackMinutes) {
+function historicalTooltip({ strike, history }, lookbackMinutes) {
   const values = history.map((entry, index) => {
     const minutes = lookbackMinutes[index];
     if (minutes === 0) return '';
     return `<tr><th scope="row"><i class="flow-tape-swatch flow-tape-age-${FLOW_TAPE_DOTS[index].color}"></i>${minutes}m ago</th>
       <td>${formatNet(entry?.call)}</td><td>${formatNet(entry?.put)}</td></tr>`;
   }).join('');
-  return `<strong>${contracts.format(strike)}</strong>
+  return `<strong>${formatContracts(strike)}</strong>
     <table><thead><tr><td></td><th scope="col">Call</th><th scope="col">Put</th></tr></thead>
       <tbody>${values}</tbody></table>`;
 }
 
-function rowLabel({ strike, call, put, history }, lookbackMinutes) {
+function rowLabel(row, netMode, lookbackMinutes) {
+  const { strike, call, put, history } = row;
+  if (!history) return [`Strike ${formatContracts(strike)}`, ...currentDetails(row, netMode)].join('. ');
   const label = (name, value) => `${name} ${value == null ? 'unavailable' : formatNet(value)}`;
-  return [`Strike ${contracts.format(strike)}. Current ${label('Call', call?.net ?? 0)}, ${label('Put', put?.net ?? 0)}`,
+  return [`Strike ${formatContracts(strike)}. Current ${label('Call', call?.net ?? 0)}, ${label('Put', put?.net ?? 0)}`,
     ...history.flatMap((entry, index) => {
       const minutes = lookbackMinutes[index];
       return minutes === 0 ? [] : [`${minutes} minutes ago: ${label('Call', entry?.call)}, ${label('Put', entry?.put)}`];
     })].join('. ');
 }
 
-function bindTooltip(host) {
+function bindTooltip(host, rowData, hitBar) {
   const document = host.ownerDocument;
   const view = document.defaultView;
   const tooltip = document.createElement('div');
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
+  const selector = '[data-flow-tape-strike]';
   tooltip.className = 'flow-tape-tooltip';
   tooltip.setAttribute('popover', 'manual');
   tooltip.setAttribute('aria-hidden', 'true');
-  const selector = '[data-flow-tape-strike]';
-  let rows = new Map();
-  let lookbackMinutes;
-  let pointer = null;
+  host.append(tooltip);
+
+  let target = null;
+  let pointerFocusRow = null;
+  let suppressedRow = null;
   let frame = null;
   let content = '';
-  let shownData = null;
   let width = 0;
   let height = 0;
+  let visible = false;
+  let lookbackMinutes;
+  let shownData;
+  let shownMinutes;
+  let shownBar;
+  let shownNetMode;
+  let netMode;
 
-  function hide() {
-    if (shownData && tooltip.isConnected) tooltip.hidePopover();
-    shownData = null;
+  function dismiss() {
+    target = null;
+    if (frame !== null) view.cancelAnimationFrame(frame);
+    frame = null;
+    if (visible) tooltip.hidePopover();
+    visible = false;
   }
 
-  function display(row, x, y) {
-    const data = rows.get(row?.dataset.flowTapeStrike);
-    if (!data) return hide();
-    if (!tooltip.isConnected) host.append(tooltip);
-    if (shownData !== data) {
-      const next = renderTooltip(data, lookbackMinutes);
-      const changed = content !== next;
+  function show() {
+    frame = null;
+    if (!target || !host.contains(target.row)) return dismiss();
+    const { row, pointer } = target;
+    const data = rowData(row);
+    if (!data) return dismiss();
+    const bar = !data.history && pointer ? hitBar(row, pointer) : null;
+    if (bar === -1) return dismiss();
+    let changed = false;
+    if (shownData !== data || shownMinutes !== lookbackMinutes || shownBar !== bar || shownNetMode !== netMode) {
+      const next = data.history ? historicalTooltip(data, lookbackMinutes) : currentTooltip(data, netMode, bar);
+      changed = next !== content;
       if (changed) {
         tooltip.innerHTML = next;
         content = next;
       }
-      if (!shownData) tooltip.showPopover();
-      if (!shownData || changed) {
-        width = tooltip.offsetWidth;
-        height = tooltip.offsetHeight;
-      }
       shownData = data;
+      shownMinutes = lookbackMinutes;
+      shownBar = bar;
+      shownNetMode = netMode;
     }
+    if (!visible) tooltip.showPopover();
+    if (!visible || changed) {
+      width = tooltip.offsetWidth;
+      height = tooltip.offsetHeight;
+    }
+    visible = true;
 
+    const bounds = pointer ? null : row.getBoundingClientRect();
+    const x = pointer?.x ?? bounds.left + Math.min(bounds.width / 2, 220);
+    const y = pointer?.y ?? bounds.bottom;
     const left = x + width + 16 <= view.innerWidth ? x + 12 : x - width - 12;
     const top = y + height + 16 <= view.innerHeight ? y + 12 : y - height - 12;
     tooltip.style.left = `${Math.max(4, left)}px`;
     tooltip.style.top = `${Math.max(4, top)}px`;
   }
 
-  function refresh() {
-    if (pointer) {
-      const { x, y } = pointer;
-      const row = pointer.row === undefined ? document.elementFromPoint(x, y)?.closest(selector) : pointer.row;
-      if (row && host.contains(row)) return display(row, x, y);
+  function schedule() {
+    if (frame === null) frame = view.requestAnimationFrame(show);
+  }
+
+  function pointerMove(event) {
+    const row = event.target.closest(selector);
+    if (suppressedRow && suppressedRow === row) return;
+    suppressedRow = null;
+    if (!row) {
+      if (target?.pointer) dismiss();
+      return;
     }
-    const row = document.activeElement?.closest(selector);
-    if (!row || !host.contains(row)) return hide();
-    const bounds = row.getBoundingClientRect();
-    display(row, bounds.left + Math.min(bounds.width / 2, 220), bounds.bottom);
+    target = { row, pointer: { x: event.clientX, y: event.clientY } };
+    schedule();
   }
 
-  function scheduleRefresh() {
-    if (frame !== null) return;
-    frame = view.requestAnimationFrame(() => {
-      frame = null;
-      refresh();
-    });
-  }
-
-  function cancelRefresh() {
-    if (frame === null) return;
-    view.cancelAnimationFrame(frame);
-    frame = null;
-  }
-
-  host.addEventListener('pointermove', (event) => {
-    pointer = { x: event.clientX, y: event.clientY, row: event.target.closest(selector) };
-    scheduleRefresh();
+  host.addEventListener('pointerover', pointerMove, options);
+  host.addEventListener('pointermove', pointerMove, options);
+  host.addEventListener('pointerout', (event) => {
+    const row = event.target.closest(selector);
+    const destination = event.relatedTarget?.closest?.(selector);
+    if (!row || row === destination) return;
+    if (row === suppressedRow) suppressedRow = null;
+    if (row === target?.row && target.pointer && (!destination || !host.contains(destination))) dismiss();
   }, options);
   host.addEventListener('pointerleave', () => {
-    pointer = null;
-    scheduleRefresh();
+    suppressedRow = null;
+    if (target?.pointer) dismiss();
   }, options);
-  host.addEventListener('focusin', scheduleRefresh, options);
+  host.addEventListener('pointercancel', dismiss, options);
+  host.addEventListener('focusin', (event) => {
+    const row = event.target.closest(selector);
+    if (!row || row === pointerFocusRow) return;
+    suppressedRow = null;
+    target = { row, pointer: null };
+    schedule();
+  }, options);
   host.addEventListener('focusout', (event) => {
-    if (!pointer && !host.contains(event.relatedTarget)) hide();
+    if (target && !target.pointer && target.row === event.target) dismiss();
   }, options);
-  host.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      cancelRefresh();
-      hide();
-    }
-  }, options);
+  view.addEventListener('keydown', (event) => {
+    pointerFocusRow = null;
+    if (event.key !== 'Escape' || !target) return;
+    suppressedRow = target.row;
+    dismiss();
+  }, { ...options, capture: true });
+  view.addEventListener('pointerdown', (event) => {
+    const row = event.target.closest?.(selector);
+    pointerFocusRow = host.contains(row) ? row : null;
+    dismiss();
+  }, { ...options, capture: true });
+  view.addEventListener('scroll', () => {
+    if (target?.pointer) dismiss();
+    else if (target) schedule();
+  }, { ...options, capture: true, passive: true });
+  view.addEventListener('resize', dismiss, options);
+  view.addEventListener('blur', dismiss, options);
+  document.addEventListener('visibilitychange', dismiss, options);
 
   return {
-    replace(markup, nextRows, nextLookbackMinutes) {
-      const focused = document.activeElement?.closest(selector);
-      const strike = host.contains(focused) ? focused.dataset.flowTapeStrike : null;
-      hide();
-      host.innerHTML = markup;
-      rows = new Map(nextRows.filter((row) => row.history).map((row) => [String(row.strike), row]));
-      lookbackMinutes = nextLookbackMinutes;
-      if (pointer) pointer.row = undefined;
-      if (strike != null) host.querySelector(`[data-flow-tape-strike="${strike}"]`)?.focus({ preventScroll: true });
-      if (pointer || strike != null) scheduleRefresh();
+    update(minutes, net, layoutChanged) {
+      lookbackMinutes = minutes;
+      netMode = net;
+      if (!target) return;
+      if ((layoutChanged && target.pointer) || !host.contains(target.row) || !rowData(target.row)) dismiss();
+      else schedule();
     },
     destroy() {
       listeners.abort();
-      cancelRefresh();
-      hide();
+      dismiss();
+      tooltip.remove();
     }
   };
 }
 
-function spotPosition(rows, spot) {
-  if (spot == null || !rows.length || spot > rows[0].strike || spot < rows.at(-1).strike) return null;
-  const index = rows.findIndex(({ strike }) => strike <= spot);
-  const lower = rows[index].strike;
-  if (lower === spot) return 100 * (index + 0.5) / rows.length;
-  const upper = rows[index - 1].strike;
-  return 100 * (index + 0.5 - (spot - lower) / (upper - lower)) / rows.length;
+function sameRow(previous, row) {
+  if (!previous) return false;
+  for (const type of optionTypes) {
+    if (previous[type.key]?.buy !== row[type.key]?.buy || previous[type.key]?.sell !== row[type.key]?.sell) return false;
+  }
+  if (previous.history === row.history) return true;
+  return row.history && previous.history?.length === row.history.length
+    && row.history.every((entry, index) => entry?.call === previous.history[index]?.call && entry?.put === previous.history[index]?.put);
+}
+
+function createProfileView(host) {
+  const document = host.ownerDocument;
+  const header = document.createElement('div');
+  const plot = document.createElement('div');
+  const canvas = document.createElement('canvas');
+  const rowTargets = document.createElement('div');
+  const empty = document.createElement('p');
+  const nodes = new Map();
+  header.className = 'flow-tape-header';
+  header.hidden = true;
+  plot.className = 'flow-tape-strikes';
+  plot.hidden = true;
+  plot.setAttribute('role', 'region');
+  plot.setAttribute('aria-label', 'Strike profile');
+  canvas.setAttribute('aria-hidden', 'true');
+  rowTargets.className = 'flow-tape-row-targets';
+  plot.append(canvas, rowTargets);
+  empty.className = 'flow-tape-empty';
+  empty.hidden = true;
+  host.replaceChildren(header, plot, empty);
+
+  const drawing = createFlowTapePlot(canvas);
+  const entryFor = (row) => nodes.get(Number(row.dataset.flowTapeStrike));
+  const tooltip = bindTooltip(host, (row) => entryFor(row)?.data, (row, pointer) => drawing.hitBar(entryFor(row)?.index, pointer));
+  let rows = [];
+  let previousHeader;
+  let previousMode;
+  let previousMinutes;
+  let width = 0;
+  let height = 0;
+
+  const observer = new document.defaultView.ResizeObserver(([entry]) => {
+    const resized = height > 0 && (width !== entry.contentRect.width || height !== entry.contentRect.height);
+    ({ width, height } = entry.contentRect);
+    drawing.resize(width, height);
+    if (resized) tooltip.update(previousMinutes, previousMode, true);
+  });
+  observer.observe(plot);
+
+  return {
+    update(nextRows, { legend, netMode, lookbackMinutes, maxVolume, position, emptyText }) {
+      const hasRows = nextRows.length > 0;
+      if (legend !== previousHeader || hasRows !== (rows.length > 0)) {
+        header.innerHTML = legend;
+        header.hidden = !legend;
+        header.classList.toggle('flow-tape-legend', !hasRows);
+        previousHeader = legend;
+      }
+      plot.hidden = !hasRows;
+      empty.hidden = hasRows;
+      if (!hasRows && empty.textContent !== emptyText) empty.textContent = emptyText;
+
+      const orderChanged = rows.length !== nextRows.length || rows.some((row, i) => row.strike !== nextRows[i].strike);
+      if (orderChanged) {
+        const strikes = new Set(nextRows.map(({ strike }) => strike));
+        for (const [strike, entry] of nodes) {
+          if (!strikes.has(strike)) {
+            entry.node.remove();
+            nodes.delete(strike);
+          }
+        }
+        plot.style.setProperty('--strike-count', nextRows.length);
+      }
+      const minutesChanged = lookbackMinutes.some((minutes, i) => minutes !== previousMinutes?.[i]);
+      let nextNode = rowTargets.firstElementChild;
+      for (const [index, row] of nextRows.entries()) {
+        let entry = nodes.get(row.strike);
+        if (!entry) {
+          const node = document.createElement('div');
+          node.className = 'flow-tape-row';
+          node.dataset.flowTapeStrike = row.strike;
+          node.tabIndex = 0;
+          node.setAttribute('role', 'group');
+          entry = { node, data: null, index };
+          nodes.set(row.strike, entry);
+        }
+        entry.index = index;
+        const { node, data } = entry;
+        if (previousMode !== netMode || !sameRow(data, row) || (row.history && minutesChanged)) {
+          node.setAttribute('aria-label', rowLabel(row, netMode, lookbackMinutes));
+          entry.data = row;
+        }
+        if (orderChanged) {
+          if (node !== nextNode) rowTargets.insertBefore(node, nextNode);
+          nextNode = node.nextElementSibling;
+        }
+      }
+      rows = nextRows;
+      previousMode = netMode;
+      if (minutesChanged) previousMinutes = lookbackMinutes;
+      drawing.update(rows, { net: netMode, scale: maxVolume, spotPosition: position });
+      tooltip.update(previousMinutes, netMode, orderChanged);
+    },
+    destroy() {
+      observer.disconnect();
+      drawing.destroy();
+      tooltip.destroy();
+    }
+  };
+}
+
+export function prepareFlowTapeChart(profile) {
+  const { rows: profileRows, maxVolume: grossMax, netMode, spot, lookbackMinutes = flowTapeLookbackMinutes() } = profile;
+  const rows = netMode ? profileRows.filter(({ call, put, history }) =>
+    call?.net || put?.net || hasTapeDots(history)) : profileRows;
+  const fields = netMode ? ['net'] : sides;
+  const data = {
+    labels: rows.map(({ strike }) => String(strike)),
+    datasets: optionTypes.flatMap(({ key, label, color }) => fields.map((field) => ({
+      label: `${label} ${field.toUpperCase()}`,
+      borderColor: color,
+      data: rows.map((row) => row[key] ? row[key][field] * (field === 'sell' ? -1 : 1) : null),
+      pointMeta: rows.map((row) => row[key])
+    })))
+  };
+  const emptyText = `${profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.`;
+  return { rows, netMode, maxVolume: netMode ? tapeNetScale(rows) : grossMax,
+    position: tapeSpotPosition(rows, spot), lookbackMinutes, data, emptyText };
 }
 
 function createChart(host) {
-  let markup;
   let lastProfile;
-  const tooltip = host.ownerDocument ? bindTooltip(host) : null;
+  let worker;
+  let workerFailed = false;
+  const view = createProfileView(host);
   return {
     data: { labels: [], datasets: [] },
+    async buildProfileAsync(history, widget, options, signal) {
+      if (!workerFailed) {
+        try {
+          worker ??= createFlowTapeProfileClient();
+          return await worker.build(history, widget.config, options, signal);
+        } catch (error) {
+          worker?.destroy();
+          worker = null;
+          workerFailed = true;
+          console.warn('Flow Tape worker failed, using renderer calculation', error);
+        }
+      }
+      return buildProfileAsync(history, widget, options, signal);
+    },
     update(profileData) {
       if (profileData === lastProfile) return;
       lastProfile = profileData;
-      const { rows: profileRows, maxVolume: grossMax, netMode, spot, lookbackMinutes = flowTapeLookbackMinutes() } = profileData;
-      const rows = netMode ? profileRows.filter(({ call, put, history }) =>
-        call?.net || put?.net || hasHistoricalNet(history)) : profileRows;
-      const maxVolume = netMode ? rows.reduce((max, { call, put, history }) => {
-        const values = [call?.net ?? 0, put?.net ?? 0];
-        for (const entry of history ?? []) {
-          if (entry) values.push(entry.call, entry.put);
-        }
-        return Math.max(max, ...values.map(Math.abs));
-      }, 0) : grossMax;
-      const fields = netMode ? ['net'] : sides;
-      this.data.labels = rows.map(({ strike }) => String(strike));
-      this.data.datasets = optionTypes.flatMap(({ key, label, color }) => fields.map((field) => ({
-        label: `${label} ${field.toUpperCase()}`,
-        borderColor: color,
-        data: rows.map((row) => row[key] ? row[key][field] * (field === 'sell' ? -1 : 1) : null),
-        pointMeta: rows.map((row) => row[key])
-      })));
+      const { rows, netMode, maxVolume, position, lookbackMinutes, data, emptyText } = prepareFlowTapeChart(profileData);
+      this.data = data;
+      const { spot } = profileData;
 
-      const position = spotPosition(rows, spot);
-      const marker = position == null ? '' : `;--spot-position:${position}%`;
       const price = spot == null ? '' : `<span class="flow-tape-spot">Spot ${spotPrice.format(spot)}</span>`;
       const ages = rows[0]?.history ? `<span class="flow-tape-ages">${FLOW_TAPE_DOTS.map(({ color }, index) => {
         const minutes = lookbackMinutes[index];
         return minutes === 0 ? '' : `<span><i class="flow-tape-swatch flow-tape-age-${color}"></i>${minutes}m</span>`;
       }).join('')}</span>` : '';
-      const header = rows.length ? `
-        <div class="flow-tape-header">
-          <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}${price}${ages}</div>
-          <div class="flow-tape-axis"><span>Strike</span><span>SELL</span><span>BUY</span></div>
-        </div>` : price && `<div class="flow-tape-header flow-tape-legend">${price}</div>`;
-      const profile = rows.length ? `
-        <div class="flow-tape-strikes" role="region" aria-label="Strike profile" style="--strike-count:${rows.length}${marker}">
-          ${rows.map(({ strike, call, put, history }) => {
-            const laneOptions = { netMode, history, showDots: hasHistoricalNet(history) };
-            return `<div class="flow-tape-row"${history ? ` tabindex="0" role="group" data-flow-tape-strike="${strike}" aria-label="${rowLabel({ strike, call, put, history }, lookbackMinutes)}"` : ''}>
-              <span class="flow-tape-strike">${contracts.format(strike)}</span>
-              <div class="flow-tape-lanes">
-                ${renderLane(strike, optionTypes[0], call, maxVolume, laneOptions)}
-                ${renderLane(strike, optionTypes[1], put, maxVolume, laneOptions)}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>` : `<p class="flow-tape-empty">${profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.</p>`;
-      const next = header + profile;
-      if (next === markup) return;
-      markup = next;
-      if (tooltip) tooltip.replace(next, rows, lookbackMinutes);
-      else host.innerHTML = next;
+      const legend = rows.length ? `
+        <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}${price}${ages}</div>
+        <div class="flow-tape-axis"><span>Strike</span><span>SELL</span><span>BUY</span></div>` : price;
+      view.update(rows, { legend, netMode, lookbackMinutes, maxVolume, position, emptyText });
     },
     destroy() {
-      tooltip?.destroy();
+      worker?.destroy();
+      view.destroy();
       host.replaceChildren();
     }
   };
 }
 
-function* buildProfile(history, widget, { now = Date.now(), lookbacks = null } = {}) {
-  const config = { ...widget?.config };
-  const netMode = config?.flowTapeDisplay === 'net';
-  const previous = profilesByWidget.get(widget);
-  const { read, windows } = createFlowTapeProfileReader(config, previous?.windows);
-  const profile = yield* read(history, now);
-  const lookbackMinutes = flowTapeLookbackMinutes(config);
-  const showHistory = netMode && lookbacks != null && config?.flowTapeLookbackEnabled !== false && lookbackMinutes.some(Boolean);
-  const historicalProfiles = [];
-  if (showHistory) {
-    for (const [index, minutes] of lookbackMinutes.entries()) {
-      const view = lookbacks[index];
-      historicalProfiles.push(minutes && view?.history ? yield* read(view.history, view.time) : null);
+async function buildProfileAsync(history, widget, options, signal) {
+  const calculation = calculateFlowTapeWidgetProfile(history, widget, options);
+  let sliceStart = performance.now();
+  while (!signal.aborted) {
+    const step = calculation.next();
+    if (step.done) return step.value;
+    if (performance.now() - sliceStart >= 6) {
+      if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+      else await new Promise((resolve) => setTimeout(resolve, 0));
+      sliceStart = performance.now();
     }
   }
-  if (previous?.profile === profile && previous.netMode === netMode
-      && historicalProfiles.length === previous.historicalProfiles.length
-      && historicalProfiles.every((past, index) => past === previous.historicalProfiles[index]
-        && lookbackMinutes[index] === previous.lookbackMinutes[index])) {
-    return previous.result;
-  }
-
-  let result = { ...profile, netMode };
-  if (showHistory) {
-    const rows = new Map(profile.rows.map((row) => [row.strike, { ...row }]));
-    const historicalRows = historicalProfiles.map((past) => {
-      if (!past) return null;
-      for (const { strike } of past.rows) {
-        if (!rows.has(strike)) rows.set(strike, { strike, call: null, put: null });
-      }
-      return new Map(past.rows.map((row) => [row.strike, row]));
-    });
-    for (const row of rows.values()) {
-      row.history = historicalRows.map((byStrike) => {
-        if (!byStrike) return null;
-        const past = byStrike.get(row.strike);
-        return { call: past?.call?.net ?? 0, put: past?.put?.net ?? 0 };
-      });
-    }
-    result = { ...result, lookbackMinutes, rows: [...rows.values()].sort((a, b) => b.strike - a.strike) };
-  }
-  if (widget) profilesByWidget.set(widget, { windows, profile, netMode, historicalProfiles, lookbackMinutes, result });
-  return result;
+  return null;
 }
 
 export const flowTapeWidget = {
@@ -322,21 +393,8 @@ export const flowTapeWidget = {
     flowTapeDisplay: 'gross', flowTapeZeroDte: false, flowTapeMinStrike: '', flowTapeMaxStrike: '', flowTapeIgnoreRange: false
   },
   buildProfile(history, widget, options) {
-    return finishFlowTapeCalculation(buildProfile(history, widget, options));
+    return finishFlowTapeCalculation(calculateFlowTapeWidgetProfile(history, widget, options));
   },
-  async buildProfileAsync(history, widget, options, signal) {
-    const calculation = buildProfile(history, widget, options);
-    let sliceStart = performance.now();
-    while (!signal.aborted) {
-      const step = calculation.next();
-      if (step.done) return step.value;
-      if (performance.now() - sliceStart >= 6) {
-        if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
-        else await new Promise((resolve) => setTimeout(resolve, 0));
-        sliceStart = performance.now();
-      }
-    }
-    return null;
-  },
+  buildProfileAsync,
   createChart
 };

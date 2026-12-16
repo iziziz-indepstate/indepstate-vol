@@ -1919,15 +1919,23 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
   if (mode === 'strike-profile') {
     const now = Date.now();
     const source = context.source;
-    const lookbacks = source?.providerKey === 'tape-contract' && widget?.config?.flowTapeDisplay === 'net'
-      && widget.config.flowTapeLookbackEnabled !== false
-      ? (flowTapeHistoryBySource.get(source.id)?.lookbacks(now, flowTapeLookbackMinutes(widget.config)) ?? [])
+    const config = widget.config ?? {};
+    const minutes = flowTapeLookbackMinutes(config);
+    const lookbacks = source?.providerKey === 'tape-contract' && config.flowTapeDisplay === 'net'
+      && config.flowTapeLookbackEnabled !== false
+      ? (flowTapeHistoryBySource.get(source.id)?.lookbacks(now, minutes) ?? [])
       : null;
-    entry.flowTapeRefresh?.abort();
-    const refresh = new AbortController();
-    entry.flowTapeRefresh = refresh;
-    const profile = await definition.buildProfileAsync(history, widget, { now, lookbacks }, refresh.signal);
-    if (refresh.signal.aborted) return;
+    const viewKey = JSON.stringify([source?.id, config.flowTapeDisplay, config.flowTapeZeroDte,
+      config.flowTapeMinStrike, config.flowTapeMaxStrike, config.flowTapeIgnoreRange, config.flowTapeLookbackEnabled, minutes]);
+    // Let an active build finish when only the live data changes. The worker keeps just the latest queued window.
+    if (entry.flowTapeViewKey !== viewKey) {
+      entry.flowTapeRefresh?.abort();
+      entry.flowTapeRefresh = new AbortController();
+      entry.flowTapeViewKey = viewKey;
+    }
+    const refresh = entry.flowTapeRefresh;
+    const profile = await chart.buildProfileAsync(history, widget, { now, lookbacks }, refresh.signal);
+    if (!profile || refresh.signal.aborted) return;
     profileDuration('flowTape:buildProfile', profileStart, { widgetId: widget?.id, strikes: profile.rows.length });
     const renderStart = performance.now();
     chart.update(profile);

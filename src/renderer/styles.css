@@ -1622,83 +1622,35 @@ select option {
 
 .flow-tape-strikes {
   position: relative;
-  display: grid;
-  grid-auto-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   max-height: calc(29px * var(--strike-count));
   overflow: clip;
 }
 
-.flow-tape-strikes::after {
+.flow-tape-strikes[hidden],
+.flow-tape-header[hidden] { display: none; }
+
+.flow-tape-strikes > canvas,
+.flow-tape-row-targets {
   position: absolute;
-  z-index: 1;
-  top: var(--spot-position, 100%);
-  inset-inline: var(--strike-column) 0;
-  border-top: 1px dashed var(--spot-color);
-  pointer-events: none;
-  content: "";
+  inset: 0;
 }
 
-.flow-tape-row {
-  container-type: size;
-  display: grid;
-  grid-template-columns: var(--strike-column) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  align-items: center;
-}
-
-.flow-tape-row:nth-child(even) { background: rgba(255, 255, 255, 0.025); }
-
-.flow-tape-row[data-flow-tape-strike]:hover,
-.flow-tape-row[data-flow-tape-strike]:focus-visible { background: rgba(255, 255, 255, 0.08); }
-.flow-tape-row[data-flow-tape-strike]:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }
-
-.flow-tape-strike {
-  padding-right: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 12px;
-}
-
-.flow-tape-lanes {
-  position: relative;
-  grid-column: 2;
-  grid-row: 1;
-  display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+.flow-tape-strikes > canvas {
+  width: 100%;
   height: 100%;
-}
-
-.flow-tape-lanes::after {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  border-left: 1px solid rgba(255, 255, 255, 0.6);
   pointer-events: none;
-  content: "";
 }
 
-.flow-tape-lane {
-  position: relative;
+.flow-tape-row-targets {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
 }
 
-.flow-tape-dot {
-  position: absolute;
-  z-index: 1;
-  top: 50%;
-  left: var(--dot-position);
-  width: min(6px, max(3px, 42cqh));
-  aspect-ratio: 1;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: var(--age-color);
-  box-shadow: 0 0 0 1px #0f1117;
-  pointer-events: none;
-}
+.flow-tape-row:hover,
+.flow-tape-row:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.flow-tape-row:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }
 
 .flow-tape-tooltip {
   position: fixed;
@@ -1723,65 +1675,6 @@ select option {
 .flow-tape-tooltip th { color: var(--muted); font-weight: 500; }
 .flow-tape-tooltip th:first-child { padding-left: 0; text-align: left; }
 .flow-tape-tooltip td { font-weight: 600; }
-
-.flow-tape-half {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.flow-tape-half:first-child { flex-direction: row-reverse; }
-
-.flow-tape-bar {
-  position: relative;
-  flex: 0 0 var(--volume-width);
-  height: min(7px, 55%);
-  border-radius: 1px;
-  background: var(--option-color);
-}
-
-.flow-tape-bar-matched { background: transparent; }
-.flow-tape-bar:hover,
-.flow-tape-bar:focus-visible { outline: 1px solid var(--text); }
-
-.flow-tape-matched {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--matched-width);
-  background: var(--matched-pattern);
-}
-
-.flow-tape-half:first-child .flow-tape-matched { inset: 0 0 0 auto; }
-
-.flow-tape-volume {
-  padding-inline: 3px;
-  overflow: hidden;
-  font-size: 9px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-@container (height < 18px) {
-  .flow-tape-volume { display: none; }
-}
-
-@container (height < 12px) {
-  .flow-tape-strike { align-self: start; }
-  .flow-tape-row:is(:not(:nth-child(2n + 1)), :last-child) .flow-tape-strike { display: none; }
-}
-
-@container (height < 6px) {
-  .flow-tape-row:is(:not(:nth-child(4n + 1)), :nth-last-child(-n + 3)) .flow-tape-strike { display: none; }
-}
-
-@container (height < 3px) {
-  .flow-tape-row:is(:not(:nth-child(8n + 1)), :nth-last-child(-n + 7)) .flow-tape-strike { display: none; }
-}
-
-@container (height < 1.5px) {
-  .flow-tape-row:not(:first-child) .flow-tape-strike { display: none; }
-}
 
 .flow-tape-empty { color: var(--muted); font-size: 12px; }
 

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFlowTapeHistory, flowTapeLookbackMinutes } from '../src/shared/flow-tape-history.mjs';
 import { buildFlowTapeProfile } from '../src/shared/flow-tape-profile.mjs';
-import { flowTapeWidget } from '../src/renderer/widgets/flow-tape-widget.js';
+import { flowTapeWidget, prepareFlowTapeChart } from '../src/renderer/widgets/flow-tape-widget.js';
+import { hasTapeDots, tapeBarVolume } from '../src/renderer/widgets/flow-tape-plot.mjs';
 import { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange } from '../src/renderer/widgets/widget-params.js';
 
 const start = Date.parse('2026-12-15T15:00:00Z');
@@ -45,19 +46,13 @@ test('live NET keeps historical strikes, separates zero from unavailable, and sc
   assert.deepEqual(profile.rows.map(({ strike }) => strike), [7000, 6950]);
   assert.deepEqual(profile.rows[1].history, [{ call: 850, put: 0 }, { call: 0, put: 0 }, null]);
 
-  const host = { innerHTML: '' };
-  flowTapeWidget.createChart(host).update(profile);
-  assert.match(host.innerHTML, /data-flow-tape-strike="6950"/);
-  const [zeroOnly, mixed] = host.innerHTML.split(/(?=<div class="flow-tape-row")/).slice(1);
-  assert.match(zeroOnly, /5 minutes ago: Call 0, Put 0/);
-  assert.doesNotMatch(zeroOnly, /class="flow-tape-dot/);
-  assert.match(mixed, /flow-tape-dot flow-tape-age-yellow" style="--dot-position:50%"/);
-  assert.match(host.innerHTML, /flow-tape-age-green"><\/i>5m/);
-  assert.match(host.innerHTML, /flow-tape-age-yellow"><\/i>15m/);
-  assert.match(host.innerHTML, /flow-tape-dot flow-tape-age-green" style="--dot-position:90%"/);
-  assert.match(host.innerHTML, /--volume-width:40%/);
-  assert.doesNotMatch(host.innerHTML, /flow-tape-dot flow-tape-age-red/);
-  assert.doesNotMatch(host.innerHTML, / title=/);
+  const chart = prepareFlowTapeChart(profile);
+  assert.deepEqual(chart.data.labels, ['7000', '6950']);
+  assert.equal(hasTapeDots(chart.rows[0].history), false);
+  assert.equal(hasTapeDots(chart.rows[1].history), true);
+  assert.deepEqual(chart.lookbackMinutes, [5, 15, 30]);
+  assert.equal(chart.maxVolume, 850);
+  assert.equal(tapeBarVolume(chart.rows[0].call, 'buy', true), 425);
   assert.equal(Object.hasOwn(flowTapeWidget.buildProfile(current, { config }).rows[0], 'history'), false);
   assert.equal(Object.hasOwn(flowTapeWidget.buildProfile(current, { config: {} }, { lookbacks: [] }).rows[0], 'history'), false);
 });
@@ -94,20 +89,18 @@ test('lookback toggle and zero intervals hide historical values and labels', () 
   ] };
   const profile = flowTapeWidget.buildProfile(current, { config }, options);
   assert.deepEqual(profile.rows.map(({ strike }) => strike), [7000, 6950]);
-  const host = { innerHTML: '' };
-  const chart = flowTapeWidget.createChart(host);
-  chart.update(profile);
-  assert.doesNotMatch(host.innerHTML, /flow-tape-age-green/);
-  assert.match(host.innerHTML, /flow-tape-dot flow-tape-age-yellow/);
-  assert.match(host.innerHTML, /20 minutes ago/);
+  const chart = prepareFlowTapeChart(profile);
+  assert.deepEqual(chart.lookbackMinutes, [0, 20, 30]);
+  assert.deepEqual(chart.rows[1].history, [null, { call: 25, put: 0 }, null]);
 
   for (const disabledConfig of [
     { flowTapeLookbackEnabled: false },
     { flowTapeYellowMinutes: 0, flowTapeRedMinutes: 0 }
   ]) {
-    chart.update(flowTapeWidget.buildProfile(current, { config: { ...config, ...disabledConfig } }, options));
-    assert.doesNotMatch(host.innerHTML, /flow-tape-ages|flow-tape-dot|data-flow-tape-strike|6,950/);
-    assert.match(host.innerHTML, /7,000 Call NET \+425 contracts/);
+    const disabled = prepareFlowTapeChart(flowTapeWidget.buildProfile(current, { config: { ...config, ...disabledConfig } }, options));
+    assert.deepEqual(disabled.data.labels, ['7000']);
+    assert.equal(disabled.rows[0].history, undefined);
+    assert.equal(tapeBarVolume(disabled.rows[0].call, 'buy', true), 425);
   }
   assert.equal(shouldRefreshOnWidgetParamChange('flowTapeLookbackEnabled'), true);
   assert.equal(normalizeWidgetParamValue('flowTapeLookbackEnabled', false, true), false);

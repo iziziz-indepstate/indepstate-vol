@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Worker as NodeWorker } from 'node:worker_threads';
+import { createFlowTapeProfileClient } from '../src/renderer/widgets/flow-tape-profile-client.mjs';
+import { calculateFlowTapeWidgetProfile, finishFlowTapeCalculation } from '../src/shared/flow-tape-profile.mjs';
+
+test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the new rolling batch', async (t) => {
+  const sent = [];
+  const originalWorker = globalThis.Worker;
+  globalThis.Worker = class {
+    constructor(url) {
+      this.thread = new NodeWorker(`
+        const { parentPort } = require('node:worker_threads');
+        globalThis.self = {
+          addEventListener: (type, handler) => parentPort.on(type, (data) => handler({ data })),
+          postMessage: (data) => parentPort.postMessage(data)
+        };
+        import(${JSON.stringify(url.href)});
+      `, { eval: true });
+    }
+
+    addEventListener(type, handler) {
+      this.thread.on(type, type === 'message' ? (data) => handler({ data }) : handler);
+    }
+
+    postMessage(data) {
+      sent.push(data.kind);
+      this.thread.postMessage(data);
+    }
+
+    terminate() {
+      this.thread.terminate();
+    }
+  };
+  const client = createFlowTapeProfileClient();
+  t.after(() => {
+    client.destroy();
+    if (originalWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = originalWorker;
+  });
+
+  const now = Date.parse('2026-12-16T04:50:00Z');
+  const expiration = '2026-12-15';
+  const trade = { strike: 7000, size_contracts: 1, call_put: 'CALL', aggressor_buy_sell: 'BUY', expiration };
+  const snapshot = (records, historical = false) => ({ provider: 'tape-contract', historical, tape: { records } });
+  const live = snapshot(Array.from({ length: 1100 }, (_, i) => ({ ...trade, _dedupeKey: `live-${i}` })));
+  const archive = snapshot([{ ...trade, strike: 6950, flowDelta: { ms: now - 60_000, date: expiration } }], true);
+  const history = [live];
+  const options = { now, lookbacks: [{ time: now - 600_000, history: [archive] }, { time: now - 1_200_000, history: null }] };
+  const config = { flowTapeDisplay: 'net', flowTapeZeroDte: true };
+  const signal = () => new AbortController().signal;
+  const expected = (window, settings) => finishFlowTapeCalculation(calculateFlowTapeWidgetProfile(window, { config: settings }, options));
+
+  const initial = await client.build(history, config, options, signal());
+  assert.deepEqual(initial, expected(history, config));
+  assert.equal(sent.filter((kind) => kind === 'records').length, 3);
+  sent.length = 0;
+  assert.equal(await client.build(history, config, options, signal()), initial);
+  assert.deepEqual(sent, ['profile']);
+
+  const rolling = [live, snapshot([{ ...trade, strike: 7050 }])];
+  const changed = { ...config, flowTapeMinStrike: 7000 };
+  const obsoleteController = new AbortController();
+  const obsolete = client.build(history, config, options, obsoleteController.signal);
+  obsoleteController.abort();
+  const result = await client.build(rolling, changed, options, signal());
+  assert.equal(await obsolete, null);
+  assert.deepEqual(result, expected(rolling, changed));
+  assert.equal(sent.filter((kind) => kind === 'snapshot').length, 1);
+  assert.equal(sent.filter((kind) => kind === 'records').length, 1);
+});
