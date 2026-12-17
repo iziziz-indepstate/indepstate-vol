@@ -1,6 +1,9 @@
 import { WIDGET_PARAM_NAMES } from './widget-params.js';
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
-import { FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes } from '../../shared/flow-tape-history.mjs';
+import {
+  FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes,
+  normalizeFlowTapeLookbackMinContracts
+} from '../../shared/flow-tape-history.mjs';
 import { createWidgetExtensionControlsHtml } from '../widget-extensions.js';
 import { gammaFlowControls } from './gamma-flow-controls.js';
 import { flowAxisCalendar, flowTimeSplits, localFlowTime } from './option-flow-chart.js';
@@ -59,7 +62,7 @@ export async function ensureUPlotRuntime() {
 
 function flowTapeLookbackControls(widget) {
   const lookbackMinutes = flowTapeLookbackMinutes(widget.config);
-  return `<div class="flow-tape-lookbacks" role="group" aria-label="Lookback in minutes">
+  return `<div class="flow-tape-lookbacks" role="group" aria-label="Lookback">
     <label class="widget-control widget-control-checkbox">
       <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED}"
         ${widget.config?.flowTapeLookbackEnabled !== false ? 'checked' : ''} />
@@ -70,6 +73,12 @@ function flowTapeLookbackControls(widget) {
       <input type="number" min="0" max="${FLOW_TAPE_MAX_LOOKBACK_MINUTES}" step="1" aria-label="${color} dot lookback in minutes"
         data-widget-param-widget-id="${widget.id}" data-widget-param-name="${param}" value="${lookbackMinutes[index]}" />
     </label>`).join('')}
+    <label class="widget-control" title="Minimum absolute NET contracts for a lookback dot; 0 disables the minimum">
+      Min contracts
+      <input type="number" min="0" step="1" aria-label="Minimum NET contracts for a lookback dot"
+        data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_MIN_CONTRACTS}"
+        value="${normalizeFlowTapeLookbackMinContracts(widget.config?.flowTapeLookbackMinContracts)}" />
+    </label>
   </div>`;
 }
 

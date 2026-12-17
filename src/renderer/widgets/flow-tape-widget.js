@@ -1,5 +1,7 @@
 import { calculateFlowTapeWidgetProfile, finishFlowTapeCalculation } from '../../shared/flow-tape-profile.mjs';
-import { FLOW_TAPE_DEFAULT_DECAY_MINUTES, FLOW_TAPE_DOTS, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
+import {
+  FLOW_TAPE_DEFAULT_DECAY_MINUTES, FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS, FLOW_TAPE_DOTS, flowTapeLookbackMinutes
+} from '../../shared/flow-tape-history.mjs';
 import { createFlowTapeProfileClient } from './flow-tape-profile-client.mjs';
 
 import {
@@ -239,7 +241,7 @@ function createProfileView(host) {
 
   return {
     setDecayMinutes: drawing.setDecayMinutes,
-    update(nextRows, { legend, netMode, lookbackMinutes, maxVolume, position, emptyText }) {
+    update(nextRows, { legend, netMode, lookbackMinutes, lookbackMinContracts, maxVolume, position, emptyText }) {
       const hasRows = nextRows.length > 0;
       if (legend !== previousHeader || hasRows !== (rows.length > 0)) {
         header.innerHTML = legend;
@@ -289,7 +291,7 @@ function createProfileView(host) {
       rows = nextRows;
       previousMode = netMode;
       if (minutesChanged) previousMinutes = lookbackMinutes;
-      drawing.update(rows, { net: netMode, scale: maxVolume, spotPosition: position });
+      drawing.update(rows, { net: netMode, scale: maxVolume, spotPosition: position, minContracts: lookbackMinContracts });
       tooltip.update(previousMinutes, netMode, orderChanged);
     },
     destroy() {
@@ -301,9 +303,10 @@ function createProfileView(host) {
 }
 
 export function prepareFlowTapeChart(profile) {
-  const { rows: profileRows, maxVolume: grossMax, netMode, spot, lookbackMinutes = flowTapeLookbackMinutes() } = profile;
+  const { rows: profileRows, maxVolume: grossMax, netMode, spot, lookbackMinutes = flowTapeLookbackMinutes(),
+    lookbackMinContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS } = profile;
   const rows = netMode ? profileRows.filter(({ call, put, history }) =>
-    call?.net || put?.net || hasTapeDots(history)) : profileRows;
+    call?.net || put?.net || hasTapeDots(history, lookbackMinContracts)) : profileRows;
   const fields = netMode ? ['net'] : sides;
   const data = {
     labels: rows.map(({ strike }) => String(strike)),
@@ -315,8 +318,8 @@ export function prepareFlowTapeChart(profile) {
     })))
   };
   const emptyText = `${profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.`;
-  return { rows, netMode, maxVolume: netMode ? tapeNetScale(rows) : grossMax,
-    position: tapeSpotPosition(rows, spot), lookbackMinutes, data, emptyText };
+  return { rows, netMode, maxVolume: netMode ? tapeNetScale(rows, lookbackMinContracts) : grossMax,
+    position: tapeSpotPosition(rows, spot), lookbackMinutes, lookbackMinContracts, data, emptyText };
 }
 
 function createChart(host) {
@@ -344,7 +347,7 @@ function createChart(host) {
     update(profileData) {
       if (profileData === lastProfile) return;
       lastProfile = profileData;
-      const { rows, netMode, maxVolume, position, lookbackMinutes, data, emptyText } = prepareFlowTapeChart(profileData);
+      const { rows, netMode, maxVolume, position, lookbackMinutes, lookbackMinContracts, data, emptyText } = prepareFlowTapeChart(profileData);
       this.data = data;
       const { spot } = profileData;
 
@@ -356,7 +359,7 @@ function createChart(host) {
       const legend = rows.length ? `
         <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}${price}${ages}</div>
         <div class="flow-tape-axis"><span>Strike</span><span>SELL</span><span>BUY</span></div>` : price;
-      view.update(rows, { legend, netMode, lookbackMinutes, maxVolume, position, emptyText });
+      view.update(rows, { legend, netMode, lookbackMinutes, lookbackMinContracts, maxVolume, position, emptyText });
     },
     destroy() {
       worker?.destroy();
@@ -393,7 +396,7 @@ export const flowTapeWidget = {
   controls: { flowTape: true },
   defaultConfig: {
     flowTapeDisplay: 'gross', flowTapeZeroDte: false, flowTapeMinStrike: '', flowTapeMaxStrike: '', flowTapeIgnoreRange: false,
-    flowTapeDecayMinutes: FLOW_TAPE_DEFAULT_DECAY_MINUTES
+    flowTapeDecayMinutes: FLOW_TAPE_DEFAULT_DECAY_MINUTES, flowTapeLookbackMinContracts: FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS
   },
   buildProfile(history, widget, options) {
     return finishFlowTapeCalculation(calculateFlowTapeWidgetProfile(history, widget, options));

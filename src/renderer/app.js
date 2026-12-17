@@ -32,7 +32,9 @@ import {
   createMcpRuntimeStore
 } from '../shared/mcp-runtime-store.mjs';
 import { trimSnapshotForWidgets } from '../shared/snapshot-trim.mjs';
-import { createFlowTapeHistory, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes } from '../shared/flow-tape-history.mjs';
+import {
+  createFlowTapeHistory, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts
+} from '../shared/flow-tape-history.mjs';
 import { createFlowTapeProfileClient } from './widgets/flow-tape-profile-client.mjs';
 import { captureGammaAnchor } from '../shared/gamma-flow-calculations.mjs';
 import { syncGammaFlowControls } from './widgets/gamma-flow-controls.js';
@@ -1949,7 +1951,8 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
       ? (flowTapeHistoryBySource.get(source.id)?.lookbacks(now, minutes) ?? [])
       : null;
     const viewKey = JSON.stringify([source?.id, config.flowTapeDisplay, config.flowTapeZeroDte,
-      config.flowTapeMinStrike, config.flowTapeMaxStrike, config.flowTapeIgnoreRange, config.flowTapeLookbackEnabled, minutes]);
+      config.flowTapeMinStrike, config.flowTapeMaxStrike, config.flowTapeIgnoreRange, config.flowTapeLookbackEnabled, minutes,
+      normalizeFlowTapeLookbackMinContracts(config.flowTapeLookbackMinContracts)]);
     // Let an active build finish when only the live data changes. The worker keeps just the latest queued window.
     if (entry.flowTapeViewKey !== viewKey) {
       entry.flowTapeRefresh?.abort();

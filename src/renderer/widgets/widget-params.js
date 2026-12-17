@@ -1,6 +1,8 @@
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 import { normalizeGammaParam } from '../../shared/gamma-flow-calculations.mjs';
-import { FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeMinutes } from '../../shared/flow-tape-history.mjs';
+import {
+  FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts, normalizeFlowTapeMinutes
+} from '../../shared/flow-tape-history.mjs';
 
 export { collectExpiryPlaceholderKeys } from '../../shared/expiry-placeholders.mjs';
 
@@ -20,6 +22,7 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_TAPE_DISPLAY: 'flowTapeDisplay',
   FLOW_TAPE_DECAY_MINUTES: 'flowTapeDecayMinutes',
   FLOW_TAPE_LOOKBACK_ENABLED: 'flowTapeLookbackEnabled',
+  FLOW_TAPE_LOOKBACK_MIN_CONTRACTS: 'flowTapeLookbackMinContracts',
   FLOW_TAPE_ZERO_DTE: 'flowTapeZeroDte',
   FLOW_TAPE_MIN_STRIKE: 'flowTapeMinStrike',
   FLOW_TAPE_MAX_STRIKE: 'flowTapeMaxStrike',
@@ -37,7 +40,7 @@ const FLOW_DISPLAY_MODES = new Set(['cumulative', 'linear', 'ma-1m', 'ma-3m', 'm
 const flowTapeDotDefaults = new Map(FLOW_TAPE_DOTS.map(({ param, minutes }) => [param, minutes]));
 
 export function isFlowTapeLookbackParam(paramName) {
-  return flowTapeDotDefaults.has(paramName);
+  return flowTapeDotDefaults.has(paramName) || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_MIN_CONTRACTS;
 }
 
 export const WIDGET_PARAM_DATASET = Object.freeze({
@@ -48,7 +51,7 @@ export const WIDGET_PARAM_DATASET = Object.freeze({
 export function normalizeWidgetParamValue(paramName, rawValue, currentValue, options = {}) {
   if (paramName.startsWith('gamma')) return normalizeGammaParam(paramName, rawValue, currentValue);
   const str = String(rawValue ?? '').trim();
-  if (isFlowTapeLookbackParam(paramName)) {
+  if (flowTapeDotDefaults.has(paramName)) {
     const fallback = normalizeFlowTapeMinutes(currentValue, flowTapeDotDefaults.get(paramName));
     return normalizeFlowTapeMinutes(str, fallback);
   }
@@ -99,6 +102,8 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
       return str === 'net' ? 'net' : 'gross';
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES:
       return normalizeFlowTapeDecayMinutes(str, normalizeFlowTapeDecayMinutes(currentValue));
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_MIN_CONTRACTS:
+      return normalizeFlowTapeLookbackMinContracts(str, normalizeFlowTapeLookbackMinContracts(currentValue));
 
     case WIDGET_PARAM_NAMES.SHOW_UNDERLYING:
     case WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES:

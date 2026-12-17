@@ -1,5 +1,5 @@
 import { isZeroDte, newYorkDate } from './option-flow-tick-calculations.mjs';
-import { flowTapeLookbackMinutes } from './flow-tape-history.mjs';
+import { flowTapeLookbackMinutes, normalizeFlowTapeLookbackMinContracts } from './flow-tape-history.mjs';
 
 const profilesByWidget = new WeakMap();
 
@@ -141,6 +141,7 @@ export function* calculateFlowTapeWidgetProfile(history, widget, { now = Date.no
   const { read, windows } = createFlowTapeProfileReader(config, previous?.windows);
   const profile = yield* read(history, now);
   const lookbackMinutes = flowTapeLookbackMinutes(config);
+  const lookbackMinContracts = normalizeFlowTapeLookbackMinContracts(config.flowTapeLookbackMinContracts);
   const showHistory = netMode && lookbacks != null && config?.flowTapeLookbackEnabled !== false && lookbackMinutes.some(Boolean);
   const historicalProfiles = [];
   if (showHistory) {
@@ -150,6 +151,7 @@ export function* calculateFlowTapeWidgetProfile(history, widget, { now = Date.no
     }
   }
   if (previous?.profile === profile && previous.netMode === netMode
+      && (!showHistory || previous.result.lookbackMinContracts === lookbackMinContracts)
       && historicalProfiles.length === previous.historicalProfiles.length
       && historicalProfiles.every((past, index) => past === previous.historicalProfiles[index]
         && lookbackMinutes[index] === previous.lookbackMinutes[index])) {
@@ -173,7 +175,7 @@ export function* calculateFlowTapeWidgetProfile(history, widget, { now = Date.no
         return { call: past?.call?.net ?? 0, put: past?.put?.net ?? 0 };
       });
     }
-    result = { ...result, lookbackMinutes, rows: [...rows.values()].sort((a, b) => b.strike - a.strike) };
+    result = { ...result, lookbackMinutes, lookbackMinContracts, rows: [...rows.values()].sort((a, b) => b.strike - a.strike) };
   }
   if (widget) profilesByWidget.set(widget, { windows, profile, netMode, historicalProfiles, lookbackMinutes, result });
   return result;

@@ -57,6 +57,39 @@ test('live NET keeps historical strikes, separates zero from unavailable, and sc
   assert.equal(Object.hasOwn(flowTapeWidget.buildProfile(current, { config: {} }, { lookbacks: [] }).rows[0], 'history'), false);
 });
 
+test('lookback minimum filters signed NET dots without changing current bars or historical values', () => {
+  const widget = { config: { flowTapeDisplay: 'net', flowTapeGreenMinutes: 5 } };
+  const current = [snapshot(7000, 'BUY', 2)];
+  const past = [
+    snapshot(7000, 'BUY', 9),
+    snapshot(6950, 'SELL', 10, 'PUT'),
+    snapshot(6900, 'BUY', 29),
+    snapshot(6900, 'SELL', 20)
+  ];
+  const options = { lookbacks: [{ time: start, history: past }] };
+  const buildChart = () => prepareFlowTapeChart(flowTapeWidget.buildProfile(current, widget, options));
+  const defaultChart = buildChart();
+  assert.equal(defaultChart.lookbackMinContracts, 10);
+  assert.deepEqual(defaultChart.data.labels, ['7000', '6950']);
+  assert.deepEqual(defaultChart.rows[0].history[0], { call: 9, put: 0 });
+  assert.equal(defaultChart.maxVolume, 10);
+
+  widget.config.flowTapeLookbackMinContracts = 11;
+  const higherThreshold = buildChart();
+  assert.deepEqual(higherThreshold.data.labels, ['7000']);
+  assert.equal(higherThreshold.maxVolume, 2);
+
+  widget.config.flowTapeLookbackMinContracts = 0;
+  assert.deepEqual(buildChart().data.labels, ['7000', '6950', '6900']);
+
+  const param = 'flowTapeLookbackMinContracts';
+  assert.equal(shouldRefreshOnWidgetParamChange(param), true);
+  assert.equal(normalizeWidgetParamValue(param, '', undefined), 10);
+  assert.equal(normalizeWidgetParamValue(param, '25', 10), 25);
+  assert.equal(normalizeWidgetParamValue(param, '-1', 25), 25);
+  assert.equal(normalizeWidgetParamValue(param, '0', 25), 0);
+});
+
 test('lookback settings keep their color and use history beyond the default 30 minutes', () => {
   const config = { flowTapeGreenMinutes: 5, flowTapeYellowMinutes: '15', flowTapeRedMinutes: 60 };
   const minutes = flowTapeLookbackMinutes(config);

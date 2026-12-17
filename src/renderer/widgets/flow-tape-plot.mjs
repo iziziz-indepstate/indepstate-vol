@@ -1,4 +1,4 @@
-import { FLOW_TAPE_DOTS } from '../../shared/flow-tape-history.mjs';
+import { FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS, FLOW_TAPE_DOTS } from '../../shared/flow-tape-history.mjs';
 
 const contracts = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
@@ -44,19 +44,25 @@ export function tapeSpotPosition(rows, spot) {
   return (index + 0.5 - (spot - lower) / (upper - lower)) / rows.length;
 }
 
-export function tapeNetScale(rows) {
+function showsTapeDot(value, minContracts) {
+  return value != null && Math.abs(value) >= minContracts;
+}
+
+export function tapeNetScale(rows, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS) {
   let max = 0;
   for (const { call, put, history } of rows) {
     max = Math.max(max, Math.abs(call?.net ?? 0), Math.abs(put?.net ?? 0));
     for (const entry of history ?? []) {
-      if (entry) max = Math.max(max, Math.abs(entry.call), Math.abs(entry.put));
+      if (showsTapeDot(entry?.call, minContracts)) max = Math.max(max, Math.abs(entry.call));
+      if (showsTapeDot(entry?.put, minContracts)) max = Math.max(max, Math.abs(entry.put));
     }
   }
   return max;
 }
 
-export function hasTapeDots(history) {
-  return history?.some((entry) => entry?.call || entry?.put) ?? false;
+export function hasTapeDots(history, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS) {
+  return history?.some((entry) =>
+    (entry?.call && showsTapeDot(entry.call, minContracts)) || (entry?.put && showsTapeDot(entry.put, minContracts))) ?? false;
 }
 
 function matchedPattern(context) {
@@ -84,6 +90,7 @@ export function createFlowTapePlot(canvas) {
   let font;
   let rows = [];
   let netMode = false;
+  let lookbackMinContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS;
   let maxVolume = 0;
   let spot = null;
   let frame = null;
@@ -140,7 +147,7 @@ export function createFlowTapePlot(canvas) {
 
     for (const [index, row] of rows.entries()) {
       const top = index * rowHeight;
-      const showDots = hasTapeDots(row.history);
+      const showDots = hasTapeDots(row.history, lookbackMinContracts);
       if (index % labelStep === 0 && (index === 0 || top + 12 <= height)) {
         context.font = `600 11px ${font}`;
         context.textAlign = 'left';
@@ -194,7 +201,7 @@ export function createFlowTapePlot(canvas) {
         if (!showDots) continue;
         for (const [age, past] of row.history.entries()) {
           const value = past?.[type.key];
-          if (value == null) continue;
+          if (!showsTapeDot(value, lookbackMinContracts)) continue;
           context.fillStyle = dotColors[FLOW_TAPE_DOTS[age].color];
           context.strokeStyle = background;
           context.beginPath();
@@ -228,9 +235,10 @@ export function createFlowTapePlot(canvas) {
       font = style.fontFamily || 'sans-serif';
       schedule();
     },
-    update(nextRows, { net, scale, spotPosition }) {
+    update(nextRows, { net, scale, spotPosition, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS }) {
       rows = nextRows;
       netMode = net;
+      lookbackMinContracts = minContracts;
       maxVolume = scale;
       spot = spotPosition;
       schedule();
