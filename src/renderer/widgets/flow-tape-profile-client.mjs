@@ -6,15 +6,15 @@ const uploadSliceMs = 5;
 
 function projectTrade(trade, historical, analytics) {
   if (!trade) return null;
-  const { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration } = trade;
-  const projected = { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration };
+  const { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration, executionTimeMs } = trade;
+  const projected = { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration, executionTimeMs };
   if (historical || analytics) {
     const { executionDate, executed_at, timestamp } = trade;
     Object.assign(projected, { executionDate, executed_at, timestamp });
   }
   if (analytics) {
-    const { underlying, underlying_price, executionTimeMs, condition_flag, flowDelta } = trade;
-    Object.assign(projected, { underlying, underlying_price, executionTimeMs, condition_flag, flowDelta });
+    const { underlying, underlying_price, condition_flag, flowDelta } = trade;
+    Object.assign(projected, { underlying, underlying_price, condition_flag, flowDelta });
   } else if (historical && trade.flowDelta) {
     const { ms, date } = trade.flowDelta;
     projected.flowDelta = { ms, date };

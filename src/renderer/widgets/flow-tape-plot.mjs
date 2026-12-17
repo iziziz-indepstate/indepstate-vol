@@ -9,6 +9,8 @@ export const optionTypes = [
 export const sides = ['sell', 'buy'];
 const dotColors = { green: '#4ade80', yellow: '#facc15', red: '#fb525d' };
 const background = '#0f1117';
+const minimumOpacity = 0.2;
+const decayRefreshMs = 250;
 
 export function formatContracts(value) {
   return contracts.format(value);
@@ -85,6 +87,8 @@ export function createFlowTapePlot(canvas) {
   let maxVolume = 0;
   let spot = null;
   let frame = null;
+  let decayMinutes = 0;
+  let decayTimer;
 
   function geometry() {
     const half = Math.max(0, width - strikeColumn) / 2;
@@ -108,7 +112,11 @@ export function createFlowTapePlot(canvas) {
 
   function draw() {
     frame = null;
+    view.clearTimeout(decayTimer);
+    decayTimer = undefined;
     if (!width || !height || !rows.length) return;
+    const now = decayMinutes > 0 ? Date.now() : 0;
+    let fading = false;
     const ratio = view.devicePixelRatio || 1;
     const bitmapWidth = Math.round(width * ratio);
     const bitmapHeight = Math.round(height * ratio);
@@ -149,6 +157,19 @@ export function createFlowTapePlot(canvas) {
           const size = value * scale;
           const left = side === 'sell' ? center - size : center;
           const matched = netMode ? 0 : volume.matched;
+          let opacity = 1;
+          if (decayMinutes > 0) {
+            const buyTime = volume.buyTimeMs ?? -Infinity;
+            const sellTime = volume.sellTimeMs ?? -Infinity;
+            const lastTrade = netMode ? Math.max(buyTime, sellTime) : side === 'buy' ? buyTime : sellTime;
+            if (Number.isFinite(lastTrade)) {
+              const ageMinutes = Math.max(0, now - lastTrade) / 60_000;
+              const progress = Math.min(1, ageMinutes / decayMinutes);
+              opacity = minimumOpacity + (1 - minimumOpacity) * (1 - progress);
+              fading ||= progress < 1;
+            }
+          }
+          if (opacity < 1) context.globalAlpha = opacity;
           if (matched < value) {
             context.fillStyle = type.color;
             context.fillRect(left, y - barHeight / 2, size, barHeight);
@@ -158,6 +179,7 @@ export function createFlowTapePlot(canvas) {
             context.fillStyle = hatch;
             context.fillRect(side === 'sell' ? center - matchedSize : center, y - barHeight / 2, matchedSize, barHeight);
           }
+          if (opacity < 1) context.globalAlpha = 1;
           if (rowHeight >= 18) {
             const edge = side === 'sell' ? left - 3 : left + size + 3;
             const space = side === 'sell' ? edge - strikeColumn : width - edge;
@@ -183,6 +205,7 @@ export function createFlowTapePlot(canvas) {
       }
     }
     if (spot != null) horizontalLine(strikeColumn, spot * height, '#facc15', [4, 3]);
+    if (fading) decayTimer = view.setTimeout(schedule, decayRefreshMs);
   }
 
   function schedule() {
@@ -190,6 +213,12 @@ export function createFlowTapePlot(canvas) {
   }
 
   return {
+    setDecayMinutes(minutes) {
+      if (decayMinutes === minutes) return;
+      decayMinutes = minutes;
+      if (minutes === 0) view.clearTimeout(decayTimer);
+      schedule();
+    },
     resize(nextWidth, nextHeight) {
       width = nextWidth;
       height = nextHeight;
@@ -220,6 +249,7 @@ export function createFlowTapePlot(canvas) {
         ? lane * sides.length + side : -1;
     },
     destroy() {
+      view.clearTimeout(decayTimer);
       if (frame !== null) view.cancelAnimationFrame(frame);
     }
   };

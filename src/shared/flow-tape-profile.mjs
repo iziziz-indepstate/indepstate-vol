@@ -66,6 +66,10 @@ function* aggregate(history, today, min, max) {
       }
       const volume = row[type] ?? { buy: 0, sell: 0 };
       volume[side] += size;
+      if (!snapshot.historical && Number.isFinite(trade.executionTimeMs)) {
+        const timeKey = side === 'buy' ? 'buyTimeMs' : 'sellTimeMs';
+        volume[timeKey] = Math.max(volume[timeKey] ?? -Infinity, trade.executionTimeMs);
+      }
       maxVolume = Math.max(maxVolume, volume[side]);
       row[type] = volume;
     }

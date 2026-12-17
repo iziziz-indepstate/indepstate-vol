@@ -4,6 +4,13 @@ export const FLOW_TAPE_DOTS = [
   { color: 'red', param: 'flowTapeRedMinutes', minutes: 30 }
 ];
 export const FLOW_TAPE_MAX_LOOKBACK_MINUTES = 60;
+export const FLOW_TAPE_DEFAULT_DECAY_MINUTES = 5;
+
+export function normalizeFlowTapeDecayMinutes(value, fallback = FLOW_TAPE_DEFAULT_DECAY_MINUTES) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return fallback;
+  const minutes = Number(value);
+  return Number.isFinite(minutes) && minutes >= 0 ? minutes : fallback;
+}
 
 const minuteMs = 60_000;
 const retentionMs = FLOW_TAPE_MAX_LOOKBACK_MINUTES * minuteMs;

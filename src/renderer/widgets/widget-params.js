@@ -1,6 +1,6 @@
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 import { normalizeGammaParam } from '../../shared/gamma-flow-calculations.mjs';
-import { FLOW_TAPE_DOTS, normalizeFlowTapeMinutes } from '../../shared/flow-tape-history.mjs';
+import { FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeMinutes } from '../../shared/flow-tape-history.mjs';
 
 export { collectExpiryPlaceholderKeys } from '../../shared/expiry-placeholders.mjs';
 
@@ -18,6 +18,7 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_DELTA_VIEW: 'flowDeltaView',
   FLOW_DELTA_RTH_ONLY: 'flowDeltaRthOnly',
   FLOW_TAPE_DISPLAY: 'flowTapeDisplay',
+  FLOW_TAPE_DECAY_MINUTES: 'flowTapeDecayMinutes',
   FLOW_TAPE_LOOKBACK_ENABLED: 'flowTapeLookbackEnabled',
   FLOW_TAPE_ZERO_DTE: 'flowTapeZeroDte',
   FLOW_TAPE_MIN_STRIKE: 'flowTapeMinStrike',
@@ -96,6 +97,8 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
       return rawValue !== false && rawValue !== 'false';
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY:
       return str === 'net' ? 'net' : 'gross';
+    case WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES:
+      return normalizeFlowTapeDecayMinutes(str, normalizeFlowTapeDecayMinutes(currentValue));
 
     case WIDGET_PARAM_NAMES.SHOW_UNDERLYING:
     case WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES:
@@ -139,6 +142,7 @@ export function shouldRefreshOnWidgetParamChange(paramName) {
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY
+    || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_ZERO_DTE
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE

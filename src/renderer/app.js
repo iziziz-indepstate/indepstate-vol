@@ -32,7 +32,7 @@ import {
   createMcpRuntimeStore
 } from '../shared/mcp-runtime-store.mjs';
 import { trimSnapshotForWidgets } from '../shared/snapshot-trim.mjs';
-import { createFlowTapeHistory, flowTapeLookbackMinutes } from '../shared/flow-tape-history.mjs';
+import { createFlowTapeHistory, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes } from '../shared/flow-tape-history.mjs';
 import { createFlowTapeProfileClient } from './widgets/flow-tape-profile-client.mjs';
 import { captureGammaAnchor } from '../shared/gamma-flow-calculations.mjs';
 import { syncGammaFlowControls } from './widgets/gamma-flow-controls.js';
@@ -1634,7 +1634,9 @@ async function renderWidgets() {
   function setWidgetParamValue(wid, paramName, rawValue) {
     const target = tab.widgets.find((w) => w.id === wid);
     if (!target || !paramName) return false;
-    if (target.type !== 'flow-tape' && (isFlowTapeLookbackParam(paramName) || paramName === 'flowTapeLookbackEnabled')) return false;
+    if (target.type !== 'flow-tape' && (isFlowTapeLookbackParam(paramName)
+      || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED
+      || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES)) return false;
 
     target.config ||= {};
     const definition = getWidgetDefinition(target.type);
@@ -1663,6 +1665,7 @@ async function renderWidgets() {
   root.querySelectorAll(widgetParamSelector).forEach((input) => {
     const wid = input.dataset[WIDGET_PARAM_DATASET.WIDGET_ID];
     const paramName = input.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
+    const commitsNumberOnChange = isFlowTapeLookbackParam(paramName) || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES;
     const isStrikeFilter = paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE
       || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE;
     let strikeInputTimer;
@@ -1677,7 +1680,7 @@ async function renderWidgets() {
     }
 
     input.addEventListener('input', () => {
-      if (isFlowTapeLookbackParam(paramName)) return;
+      if (commitsNumberOnChange) return;
       if (!isStrikeFilter) return applyInput();
       clearTimeout(strikeInputTimer);
       strikeInputTimer = setTimeout(() => {
@@ -1693,7 +1696,7 @@ async function renderWidgets() {
       }
       const rawValue = evt.target.type === 'checkbox' ? evt.target.checked : evt.target.value;
       if (!setWidgetParamValue(wid, paramName, rawValue)) return;
-      if (isFlowTapeLookbackParam(paramName)) {
+      if (commitsNumberOnChange) {
         input.value = tab.widgets.find((widget) => widget.id === wid).config[paramName];
       }
       if (shouldRefreshOnWidgetParamChange(paramName)) {
@@ -1939,6 +1942,7 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
     const now = Date.now();
     const source = context.source;
     const config = widget.config ?? {};
+    chart.setDecayMinutes(source?.providerKey === 'tape-contract' ? normalizeFlowTapeDecayMinutes(config.flowTapeDecayMinutes) : 0);
     const minutes = flowTapeLookbackMinutes(config);
     const lookbacks = source?.providerKey === 'tape-contract' && config.flowTapeDisplay === 'net'
       && config.flowTapeLookbackEnabled !== false

@@ -1,5 +1,5 @@
 import { calculateFlowTapeWidgetProfile, finishFlowTapeCalculation } from '../../shared/flow-tape-profile.mjs';
-import { FLOW_TAPE_DOTS, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
+import { FLOW_TAPE_DEFAULT_DECAY_MINUTES, FLOW_TAPE_DOTS, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
 import { createFlowTapeProfileClient } from './flow-tape-profile-client.mjs';
 
 import {
@@ -238,6 +238,7 @@ function createProfileView(host) {
   observer.observe(plot);
 
   return {
+    setDecayMinutes: drawing.setDecayMinutes,
     update(nextRows, { legend, netMode, lookbackMinutes, maxVolume, position, emptyText }) {
       const hasRows = nextRows.length > 0;
       if (legend !== previousHeader || hasRows !== (rows.length > 0)) {
@@ -325,6 +326,7 @@ function createChart(host) {
   const view = createProfileView(host);
   return {
     data: { labels: [], datasets: [] },
+    setDecayMinutes: view.setDecayMinutes,
     async buildProfileAsync(history, widget, options, signal) {
       if (!workerFailed) {
         try {
@@ -390,7 +392,8 @@ export const flowTapeWidget = {
   requiresHistory: true,
   controls: { flowTape: true },
   defaultConfig: {
-    flowTapeDisplay: 'gross', flowTapeZeroDte: false, flowTapeMinStrike: '', flowTapeMaxStrike: '', flowTapeIgnoreRange: false
+    flowTapeDisplay: 'gross', flowTapeZeroDte: false, flowTapeMinStrike: '', flowTapeMaxStrike: '', flowTapeIgnoreRange: false,
+    flowTapeDecayMinutes: FLOW_TAPE_DEFAULT_DECAY_MINUTES
   },
   buildProfile(history, widget, options) {
     return finishFlowTapeCalculation(calculateFlowTapeWidgetProfile(history, widget, options));

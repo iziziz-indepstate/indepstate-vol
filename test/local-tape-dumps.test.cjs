@@ -163,7 +163,12 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
   const live = history.map(({ historical, ...snapshot }) => trimSnapshotForWidgets(snapshot, {
     providerKey: 'tape-contract', widgets: [widget]
   }));
-  assert.deepEqual(definition.buildProfile([...live, live[0]], widget), profile);
+  const amounts = (volume) => volume && { buy: volume.buy, sell: volume.sell, matched: volume.matched, net: volume.net };
+  const withoutTradeTimes = (profile) => ({
+    ...profile,
+    rows: profile.rows.map(({ strike, call, put }) => ({ strike, call: amounts(call), put: amounts(put) }))
+  });
+  assert.deepEqual(withoutTradeTimes(definition.buildProfile([...live, live[0]], widget)), profile);
   const { buildFlowTapeProfile } = await import('../src/shared/flow-tape-profile.mjs');
   const liveZeroDte = buildFlowTapeProfile(live, { flowTapeZeroDte: true }, Date.parse('2026-12-11T00:30:00Z'));
   assert.equal(liveZeroDte.rows[1].call.net, -40);
@@ -191,7 +196,7 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
 
   const netWidget = { config: { flowTapeDisplay: 'net' } };
   const netProfile = definition.buildProfile(history, netWidget);
-  assert.deepEqual(definition.buildProfile([...live, live[0]], netWidget), netProfile);
+  assert.deepEqual(withoutTradeTimes(definition.buildProfile([...live, live[0]], netWidget)), netProfile);
   const net = prepareFlowTapeChart(netProfile);
   assert.equal(net.position, 0.375);
   assert.equal(tapeBarDetail(net.rows[1], optionTypes[0], 'buy', true), 'Call NET +80 contracts');

@@ -1,6 +1,6 @@
 import { WIDGET_PARAM_NAMES } from './widget-params.js';
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
-import { FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
+import { FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes } from '../../shared/flow-tape-history.mjs';
 import { createWidgetExtensionControlsHtml } from '../widget-extensions.js';
 import { gammaFlowControls } from './gamma-flow-controls.js';
 import { flowAxisCalendar, flowTimeSplits, localFlowTime } from './option-flow-chart.js';
@@ -135,7 +135,9 @@ export function createWidgetCard(widget, definition, options = {}) {
         <label class="widget-control widget-control-checkbox">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_IGNORE_RANGE}" ${widget.config?.flowTapeIgnoreRange === true ? 'checked' : ''} />
           <span>All strikes</span>
-        </label>${options.archive ? '' : flowTapeLookbackControls(widget)}` : ''}
+        </label>${options.archive ? '' : `<label class="widget-control" title="Minutes since the last trade until the bar reaches minimum opacity (0 disables decay)">Decay (min)
+          <input type="number" step="any" min="0" aria-label="Decay in minutes" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES}" value="${normalizeFlowTapeDecayMinutes(widget.config?.flowTapeDecayMinutes)}" />
+        </label>${flowTapeLookbackControls(widget)}`}` : ''}
         ${controlsConfig.flowDeltaScope ? `<label class="widget-control">Expiration
           <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
             <option value="all" ${!['0dte', 'compare'].includes(widget?.config?.flowDeltaScope) ? 'selected' : ''}>All</option>

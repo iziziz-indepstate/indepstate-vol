@@ -51,7 +51,10 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   const expiration = '2026-12-15';
   const trade = { strike: 7000, size_contracts: 1, call_put: 'CALL', aggressor_buy_sell: 'BUY', expiration };
   const snapshot = (records, historical = false) => ({ provider: 'tape-contract', historical, tape: { records } });
-  const live = snapshot(Array.from({ length: 1100 }, (_, i) => ({ ...trade, _dedupeKey: `live-${i}` })));
+  const live = snapshot(Array.from({ length: 1100 }, (_, i) => ({
+    ...trade, _dedupeKey: `live-${i}`, executionTimeMs: i === 2 ? now : now - (i + 1) * 1000,
+    aggressor_buy_sell: i === 1 ? 'SELL' : 'BUY'
+  })));
   const archive = snapshot([{ ...trade, strike: 6950, flowDelta: { ms: now - 60_000, date: expiration } }], true);
   const history = [live];
   const options = { now, lookbacks: [{ time: now - 600_000, history: [archive] }, { time: now - 1_200_000, history: null }] };
@@ -61,6 +64,8 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
 
   const initial = await client.build(history, config, options, signal());
   assert.deepEqual(initial, expected(history, config));
+  assert.equal(initial.rows[0].call.buyTimeMs, now);
+  assert.equal(initial.rows[0].call.sellTimeMs, now - 2000);
   assert.equal(sent.filter((kind) => kind === 'records').length, 3);
   sent.length = 0;
   assert.equal(await client.build(history, config, options, signal()), initial);
