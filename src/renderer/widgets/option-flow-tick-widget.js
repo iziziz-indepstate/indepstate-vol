@@ -1,4 +1,4 @@
-import { formatSkippedTrades, withUnderlying } from './option-flow-chart.js';
+import { formatSkippedTrades, normalizeDisplayPointLimit, withUnderlying } from './option-flow-chart.js';
 import { calculateFlowSeries } from '../../shared/flow-series-calculations.mjs';
 import { formatOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 
@@ -16,12 +16,6 @@ function flowModeTooltip(meta) {
 function normalizeDisplayPointOffset(value) {
   const number = Math.floor(Math.abs(Number(value)));
   return Number.isFinite(number) ? number : 0;
-}
-
-function normalizeDisplayPointLimit(value) {
-  if (value == null || value === '') return null;
-  const number = Math.floor(Math.abs(Number(value)));
-  return Number.isFinite(number) && number > 0 ? number : null;
 }
 
 function applyDisplayPointWindow(series, config = {}) {

@@ -13,8 +13,8 @@ function projectTrade(trade, historical, analytics) {
     Object.assign(projected, { executionDate, executed_at, timestamp });
   }
   if (analytics) {
-    const { underlying_price, executionTimeMs, condition_flag, flowDelta } = trade;
-    Object.assign(projected, { underlying_price, executionTimeMs, condition_flag, flowDelta });
+    const { underlying, underlying_price, executionTimeMs, condition_flag, flowDelta } = trade;
+    Object.assign(projected, { underlying, underlying_price, executionTimeMs, condition_flag, flowDelta });
   } else if (historical && trade.flowDelta) {
     const { ms, date } = trade.flowDelta;
     projected.flowDelta = { ms, date };

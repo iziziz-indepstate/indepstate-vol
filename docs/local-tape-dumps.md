@@ -18,13 +18,14 @@ The app restores the archive settings on restart. Use **Refresh once** to load d
 
 The source selects trades by the execution date in each CSV row. The date at the start of the filename identifies the capture. For example, a trade dated December 10 in `2026-12-11-weekly-50k-flow.csv` appears when December 10 is selected.
 
-Flow charts use the whole selected range. Time series spanning multiple days show dates and times on the horizontal axis, with dashed vertical lines at day boundaries. **Flow. Delta** uses New York time (ET). Other time series use the dashboard computer's local time. Where a widget offers a **Session** window, its calculation starts fresh at each session boundary.
+Flow charts use the whole selected range. Time series spanning multiple days show dates and times on the horizontal axis, with dashed vertical lines at day boundaries. **Flow. Delta** and **Flow. Strike Centroids** use New York time (ET). Other time series use the dashboard computer's local time. Where a widget offers a **Session** window, its calculation starts fresh at each session boundary.
 
 | Widget | Archive behavior |
 | --- | --- |
 | Flow. TICK and Flow. Balanced TICK | Use the executed trades and the observed strikes in the selected filter. |
 | Flow. Tape | Combines traded contracts by strike, Call or Put, and BUY or SELL across the selected range. With 0DTE enabled, expiration must match the trade's execution date in New York. |
 | Flow. Delta | Uses signed USD delta for eligible SPX and SPXW trades in the regular session. Each session has its own cumulative series. |
+| Flow. Strike Centroids | Uses the full source slice and fits a separate projection for each session. SPX candles use the prices in the archived tape. |
 | Flow. Gamma Flow | Uses **Executed Gamma** from the saved trades. |
 | Flow. Gamma Imbalance | Shows **Raw B** from executed gamma. Revaluation and IV confirmation require historical quotes and calibrations and remain available through the live source. |
 

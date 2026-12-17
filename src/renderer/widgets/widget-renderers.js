@@ -4,11 +4,14 @@ import { FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes
 import { createWidgetExtensionControlsHtml } from '../widget-extensions.js';
 import { gammaFlowControls } from './gamma-flow-controls.js';
 import { flowAxisCalendar, flowTimeSplits, localFlowTime } from './option-flow-chart.js';
+import { drawCandles, rangeWithCandles } from './ohlc-plot.mjs';
 
 let chartJsLoadPromise = null;
 let uPlotLoadPromise = null;
 const POINT_CLICK_EVENT = 'chart.pointClick';
 const flowDeltaAxisSize = 60;
+const fixedPlotYAxisWidth = 46;
+const fixedPlotRightPadding = 52;
 const flowDeltaAxisFormat = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1
 });
@@ -18,6 +21,15 @@ const flowDeltaAxisTime = new Intl.DateTimeFormat('en-GB', {
 
 export function chartRuntimeForDefinition(definition) {
   return definition?.chartRuntime || 'chartjs';
+}
+
+function fitsPlotToCard(definition) {
+  return definition?.fitPlotToCard || definition?.controls?.flowDeltaScope;
+}
+
+function fixedPointRange(width, spacing) {
+  const slots = (width - fixedPlotYAxisWidth - fixedPlotRightPadding) / spacing;
+  return { min: -0.5, max: Math.max(1, slots) - 0.5 };
 }
 
 export async function ensureChartJsRuntime() {
@@ -66,7 +78,7 @@ export function createWidgetCard(widget, definition, options = {}) {
   card.className = 'widget-card';
   if ([2, 3].includes(definition?.heightUnits)) card.dataset.heightUnits = String(definition.heightUnits);
   if (definition?.gammaFlow) card.classList.add('widget-card-gamma');
-  if (definition?.controls?.flowDeltaScope) card.classList.add('widget-card-flow-expiration');
+  if (fitsPlotToCard(definition)) card.classList.add('widget-card-flow-expiration');
   if (definition?.controls?.flowTape) card.classList.add('widget-card-flow-tape');
   if (widget.collapsed) card.classList.add('widget-card-collapsed');
   if (definition?.mode === 'table' && definition?.wide !== false) card.classList.add('widget-card-wide');
@@ -138,7 +150,7 @@ export function createWidgetCard(widget, definition, options = {}) {
           </select>
         </label>` : ''}
         ${controlsConfig.flowDeltaRthOnly ? `<label class="widget-control widget-control-checkbox">
-          <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY}" ${widget?.config?.flowDeltaRthOnly !== false ? 'checked' : ''} />
+          <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY}" ${(widget?.config?.flowDeltaRthOnly ?? definition?.defaultConfig?.flowDeltaRthOnly) !== false ? 'checked' : ''} />
           <span>RTH Only</span>
         </label>` : ''}
         ${controlsConfig.excludeFlaggedTrades ? `<label class="widget-control widget-control-checkbox" title="Exclude trades with a non-empty condition_flag">
@@ -458,9 +470,12 @@ export class UPlotWidgetChart {
     this._legend.className = 'widget-chart-legend';
     this._plotHost = document.createElement('div');
     this._plotHost.className = 'widget-uplot-host';
+    if (this.definition.pointSpacingPx) this._plotHost.classList.add('widget-uplot-host-fixed-spacing');
     this._summary = document.createElement('div');
-    this._summary.className = this.definition.flowDelta ? 'widget-flow-delta-summary' : 'widget-gamma-summary';
-    if (!this.definition.flowDelta) {
+    const fitPlotToCard = fitsPlotToCard(this.definition);
+    const compactSummary = this.definition.flowDelta || this.definition.fitPlotToCard;
+    this._summary.className = compactSummary ? 'widget-flow-delta-summary' : 'widget-gamma-summary';
+    if (!compactSummary) {
       this._summary.style.cssText = 'white-space:pre-wrap;font-size:11px;line-height:1.5;padding:4px 8px;max-height:160px;overflow:auto;flex-shrink:0';
     }
     this._summary.hidden = true;
@@ -471,11 +486,11 @@ export class UPlotWidgetChart {
     this._tooltip.className = 'widget-uplot-tooltip';
     this._tooltip.hidden = true;
     this.host.replaceChildren(this._chartTitle, this._legend, this._summary, this._plotHost, this._tooltip);
-    if (this.definition.controls?.flowDeltaScope && typeof ResizeObserver !== 'undefined') {
+    if (fitPlotToCard && typeof ResizeObserver !== 'undefined') {
       this._plotResizeObserver = new ResizeObserver(() => {
-        const { clientWidth: width, clientHeight: height } = this._plotHost;
+        const { width, height } = this._plotSize(this._lastBuild.labels.length);
         if (this._plot && width > 0 && height > 0 && (width !== this._plot.width || height !== this._plot.height)) {
-          this._plot.setSize({ width, height });
+          this._resizePlot({ width, height });
         }
       });
       this._plotResizeObserver.observe(this._plotHost);
@@ -514,19 +529,46 @@ export class UPlotWidgetChart {
     return { labels, columns, visible };
   }
 
-  _buildOptions(labels, visible) {
-    const flowPlot = this.definition.controls?.flowDeltaScope ? this._plotHost : null;
+  _plotSize(pointCount) {
+    const flowPlot = fitsPlotToCard(this.definition) ? this._plotHost : null;
     const height = this.definition.gammaFlow || this.definition.volPoints ? 240
-      : cssPx(flowPlot ?? this.host, 240);
-    const width = flowPlot?.clientWidth || Math.max(100, Math.round(this.host.clientWidth || this.host.getBoundingClientRect().width || 300));
+      : flowPlot?.clientHeight || cssPx(flowPlot ?? this.host, 240);
+    const availableWidth = flowPlot?.clientWidth
+      || Math.max(100, Math.round(this.host.clientWidth || this.host.getBoundingClientRect().width || 300));
+    const spacing = this.definition.pointSpacingPx;
+    const width = spacing ? Math.max(availableWidth,
+      fixedPlotYAxisWidth + fixedPlotRightPadding + Math.max(1, pointCount) * spacing) : availableWidth;
+    return { width, height };
+  }
+
+  _resizePlot(size) {
+    const widthChanged = this._plot.width !== size.width;
+    this._plot.setSize(size);
+    if (widthChanged && this.definition.pointSpacingPx) {
+      this._plot.setScale('x', fixedPointRange(size.width, this.definition.pointSpacingPx));
+    }
+  }
+
+  _buildOptions(labels, visible) {
+    const { width, height } = this._plotSize(labels.length);
+    const spacing = this.definition.pointSpacingPx;
     const hideXAxisValues = Boolean(this.definition?.hideXAxisValues);
     const hasUnderlying = visible.some(({ dataset }) => dataset.yAxisID === 'underlying');
+    const hasCandles = visible.some(({ dataset }) => dataset.candles);
+    const eastern = this.definition.flowDelta || this.definition.flowEasternTime;
     return {
       width,
       height,
+      ...(spacing ? { padding: [null, fixedPlotRightPadding, null, 0] } : {}),
       cursor: { show: false },
       legend: { show: false },
-      scales: { x: { time: false },
+      scales: { x: { time: false,
+        ...(spacing ? { range: (plot) => {
+          const { min, max } = fixedPointRange(plot.width, spacing);
+          return [min, max];
+        } } : hasCandles ? { range: (_plot, min, max) => [(min ?? 0) - 0.6, (max ?? 0) + 0.6] } : {}) },
+        ...(hasCandles ? { y: { range: (_plot, min, max) => rangeWithCandles(min, max,
+          this._lastBuild.visible.find(({ dataset }) => dataset.candles)?.dataset.candles ?? []) } } : {}),
         ...(this.definition.showZeroLine ? { y: { range: (_u, min, max) => {
           const low = Math.min(0, min ?? 0);
           const high = Math.max(0, max ?? 0);
@@ -545,6 +587,10 @@ export class UPlotWidgetChart {
           ...(this.definition.optionFlow ? {
             splits: (plot, _axis, min, max) => {
               const labelWidth = this._flowCalendar.dateLabels.length ? 120 : 90;
+              if (spacing) {
+                const step = Math.ceil(labelWidth / spacing);
+                return Array.from({ length: Math.ceil(this.data.labels.length / step) }, (_, index) => index * step);
+              }
               const splits = flowTimeSplits(plot, min, max, this.data.labels.length, labelWidth);
               const plotWidth = plot.over?.clientWidth || plot.width - flowDeltaAxisSize;
               if (plotWidth >= labelWidth || !splits.length || (!this.definition.flowDelta && labelWidth === 90)) {
@@ -557,7 +603,7 @@ export class UPlotWidgetChart {
               const ms = Date.parse(timestamp);
               if (!Number.isFinite(ms)) return '';
               const day = this._flowCalendar.dateLabels[x];
-              const time = this.definition.flowDelta
+              const time = eastern
                 ? `${flowDeltaAxisTime.format(ms)}${index === 0 ? ' ET' : ''}`
                 : localFlowTime(timestamp);
               return day ? `${day} ${time}` : time;
@@ -579,7 +625,8 @@ export class UPlotWidgetChart {
           }).format(v)) } : {}),
           stroke: 'rgba(234,234,240,0.66)',
           grid: { stroke: 'rgba(234,234,240,0.10)', width: 1 },
-          size: this.definition.flowDelta ? flowDeltaAxisSize : this.definition.volPoints ? 60 : 46
+          size: spacing ? fixedPlotYAxisWidth
+            : this.definition.flowDelta ? flowDeltaAxisSize : this.definition.volPoints ? 60 : 46
         },
         ...(visible.some(({ dataset }) => dataset.yAxisID === 'ivPressure') ? [{
           scale: 'ivPressure', side: 1, label: 'IV Pressure Z', size: 48,
@@ -598,38 +645,45 @@ export class UPlotWidgetChart {
           label: dataset?.label || 'Series',
           scale: dataset?.yAxisID || 'y',
           ...(this.definition.optionFlow || this.definition.showZeroLine ? { points: { show: false }, spanGaps: false } : {}),
+          ...(dataset.candles ? { paths: () => null, points: { show: false } } : {}),
           stroke: seriesColor(dataset, this.definition.color),
           width: dataset?.borderWidth ?? 1,
           dash: seriesDash(dataset)
         }))
       ],
-      ...(this.definition.optionFlow || this.definition.showZeroLine ? { hooks: { draw: [(plot) => {
-        const boundaries = this._flowCalendar?.boundaries ?? [];
-        if (!boundaries.length && !this.definition.showZeroLine) return;
-        const { ctx, bbox } = plot;
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        if (boundaries.length) {
-          ctx.strokeStyle = 'rgba(234,234,240,0.25)';
-          ctx.beginPath();
-          for (const index of boundaries) {
-            const x = plot.valToPos(index - 0.5, 'x', true);
-            if (x < bbox.left || x > bbox.left + bbox.width) continue;
-            ctx.moveTo(x, bbox.top);
-            ctx.lineTo(x, bbox.top + bbox.height);
+      ...(this.definition.optionFlow || this.definition.showZeroLine || hasCandles ? { hooks: {
+        ...(hasCandles ? { drawSeries: [(plot, index) => {
+          const candles = this._lastBuild.visible[index - 1]?.dataset.candles;
+          if (candles) drawCandles(plot, candles);
+        }] } : {}),
+        draw: [(plot) => {
+          const boundaries = this._flowCalendar?.boundaries ?? [];
+          if (!boundaries.length && !this.definition.showZeroLine) return;
+          const { ctx, bbox } = plot;
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          if (boundaries.length) {
+            ctx.strokeStyle = 'rgba(234,234,240,0.25)';
+            ctx.beginPath();
+            for (const index of boundaries) {
+              const x = plot.valToPos(index - 0.5, 'x', true);
+              if (x < bbox.left || x > bbox.left + bbox.width) continue;
+              ctx.moveTo(x, bbox.top);
+              ctx.lineTo(x, bbox.top + bbox.height);
+            }
+            ctx.stroke();
           }
-          ctx.stroke();
-        }
-        if (this.definition.showZeroLine) {
-          const y = plot.valToPos(0, 'y', true);
-          ctx.strokeStyle = 'rgba(234,234,240,0.45)';
-          ctx.beginPath();
-          ctx.moveTo(bbox.left, y);
-          ctx.lineTo(bbox.left + bbox.width, y);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }] } } : {})
+          if (this.definition.showZeroLine) {
+            const y = plot.valToPos(0, 'y', true);
+            ctx.strokeStyle = 'rgba(234,234,240,0.45)';
+            ctx.beginPath();
+            ctx.moveTo(bbox.left, y);
+            ctx.lineTo(bbox.left + bbox.width, y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }]
+      } } : {})
     };
   }
 
@@ -704,9 +758,12 @@ export class UPlotWidgetChart {
     if (!over || this._plotClickHandler) return;
     if (this.definition.hoverTooltip) {
       this._tooltipMove = (evt) => {
-        const idx = this._plot.posToIdx(evt.clientX - over.getBoundingClientRect().left);
+        const position = evt.clientX - over.getBoundingClientRect().left;
+        const idx = this._plot.posToIdx(position);
+        const spacing = this.definition.pointSpacingPx;
+        const onPoint = !spacing || Math.abs(this._plot.valToPos(idx, 'x') - position) <= spacing / 2;
         const dataset = this._lastBuild.visible.find(({ dataset }) => dataset.tooltipFormatter)?.dataset;
-        const lines = dataset?.tooltipFormatter?.({ dataIndex: idx, dataset }) || [];
+        const lines = onPoint ? dataset?.tooltipFormatter?.({ dataIndex: idx, dataset }) || [] : [];
         this._tooltip.textContent = lines.join('\n');
         this._tooltip.hidden = !lines.length;
         const rect = this._tooltip.getBoundingClientRect();
@@ -753,6 +810,7 @@ export class UPlotWidgetChart {
       idx,
       label: dataset?.label || `Series ${idx + 1}`,
       scale: dataset?.yAxisID || 'y',
+      candles: Boolean(dataset?.candles),
       color: seriesColor(dataset, this.definition.color),
       width: dataset?.borderWidth ?? 1,
       dash: seriesDash(dataset)
@@ -780,7 +838,7 @@ export class UPlotWidgetChart {
       const swatch = document.createElement('span');
       swatch.className = 'widget-chart-legend-swatch';
       const color = seriesColor(dataset, this.definition.color);
-      if (this.definition.controls?.flowDeltaScope && seriesDash(dataset).length) {
+      if ((this.definition.controls?.flowDeltaScope || this.definition.flowEasternTime) && seriesDash(dataset).length) {
         swatch.classList.add('is-dashed');
         swatch.style.color = color;
       } else {
@@ -800,7 +858,7 @@ export class UPlotWidgetChart {
     this._chartTitle.hidden = !this.definition.volPoints;
     this._chartTitle.textContent = this.definition.volPoints
       ? [this.options.plugins?.title?.text, this.options.skewStatus].filter(Boolean).join(' · ') : '';
-    const summary = this.options.flowDeltaSummary || this.options.skippedTradesSummary
+    const summary = this.options.summary || this.options.flowDeltaSummary || this.options.skippedTradesSummary
       || (this.options.gammaDebug ? this.options.gammaSummary : '');
     this._summary.hidden = !summary;
     this._summary.textContent = summary || '';
@@ -810,7 +868,7 @@ export class UPlotWidgetChart {
     if (this.definition.optionFlow) {
       const points = this.data.datasets[0]?.pointMeta;
       this._flowTimestamps = labels.map((label, index) => points?.[index]?.timestamp ?? label);
-      this._flowCalendar = flowAxisCalendar(this._flowTimestamps, this.definition.flowDelta);
+      this._flowCalendar = flowAxisCalendar(this._flowTimestamps, this.definition.flowDelta || this.definition.flowEasternTime);
     }
     const opts = this._buildOptions(labels, visible);
     const seriesSignature = this._signatureFor(visible);
@@ -828,7 +886,7 @@ export class UPlotWidgetChart {
       this._bindPlotClick();
     } else {
       this._plot.setData(columns);
-      this._plot.setSize({ width: opts.width, height: opts.height });
+      this._resizePlot({ width: opts.width, height: opts.height });
     }
   }
 

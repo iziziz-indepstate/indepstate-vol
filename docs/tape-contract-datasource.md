@@ -230,6 +230,20 @@ The receiver accepts SpotGamma amounts with currency notation or K, M and B suff
 
 Clearing the source clears this widget. When `keepPoints` drops old snapshots, their trades drop out of the running total as well. The widget reads the same live history as other tape widgets, so a separate delta journal cannot restore old data after a reset or restart.
 
+## Flow. Strike Centroids Widget
+
+The widget uses either Tape Contract or Local. Tape Dumps. It plots five-minute SPX candles from the first, highest, lowest and last `underlying_price` observed in each interval. Index values between tape observations may be absent from the candles.
+
+The call and put lines each show the average strike weighted by traded contracts, using SPX and SPXW options that expire on their execution date in New York. Move over a point to see its price and contract volume. The dashed lines fit the available centroids and extend to that session's regular or early close. Each projection needs two populated intervals for its side. Missing observations leave gaps in the candles and observed centroids.
+
+Each projection stays between the lowest and highest strikes with eligible traded volume for its own side in the selected session slice. A flat segment at a boundary means the fitted trend has reached that limit.
+
+**Last** shows up to 100 five-minute chart slots by default. It keeps recent observations and fills the remaining slots with the projection up to the session close. If observations fill the window, the chart leaves one slot for the projection when one is available and the limit is at least two. The calculation and cash-close projections use the full source slice. Set the field to zero or leave it empty to see the full chart.
+
+Chart slots start at the left of the plot and retain their spacing when the window resizes. Scroll horizontally when the selected range is wider than the card.
+
+The widget includes extended-hours tape by default. Enable **RTH Only** to limit the chart and the projection fit to regular cash-index hours. With extended hours enabled, tape prices may carry the last reported index value, and prints at or after the cash close do not enter that day's projection.
+
 ## Runtime Data
 
 Both option-flow widgets use the normal `timeseries-custom` / uPlot path. MCP/open-runtime inspection exposes them as chart runtime data with `pointMeta` arrays.

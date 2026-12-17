@@ -1,7 +1,11 @@
 import { buildFlowDeltaSeries } from './flow-delta-series.mjs';
+import { buildFlowCentroidSeries } from './flow-centroid-series.mjs';
 import { buildOptionFlowBalancedTickSeries, buildOptionFlowTickSeries } from './option-flow-tick-calculations.mjs';
 
 export function calculateFlowSeries(type, history, config) {
+  if (type === 'flow-centroids') {
+    return buildFlowCentroidSeries(history, { rthOnly: config?.flowDeltaRthOnly === true });
+  }
   if (type === 'flow-delta') {
     const options = { rthOnly: config.flowDeltaRthOnly !== false };
     const scope = config.flowDeltaScope;

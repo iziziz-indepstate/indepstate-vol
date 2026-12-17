@@ -1,3 +1,9 @@
+export function normalizeDisplayPointLimit(value) {
+  if (value == null || value === '') return null;
+  const number = Math.floor(Math.abs(Number(value)));
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
 // Append the optional series without changing the indices of the flow datasets.
 export function withUnderlying(series, config, priceKey) {
   if (config.showUnderlying !== true) return series;

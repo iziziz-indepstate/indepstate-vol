@@ -1,4 +1,5 @@
 const { computedMarketHolidays } = require('../../main/trading-calendar-provider.cjs');
+const { isSpxEarlyClose } = require('../../shared/spx-session.mjs');
 
 const NY = 'America/New_York';
 const OPEN = '09:30:00.000';
@@ -95,11 +96,7 @@ function regularClose(date, expiresToday) {
   const year = Number(date.slice(0, 4));
   if (!holidays.has(year)) holidays.set(year, new Set(computedMarketHolidays(year)));
   if (day === 0 || day === 6 || holidays.get(year).has(date)) return null;
-  const monthDay = date.slice(5);
-  const dayOfMonth = Number(date.slice(8));
-  const early = monthDay === '12-24' || monthDay === '07-03'
-    || (date.slice(5, 7) === '11' && day === 5 && dayOfMonth >= 23 && dayOfMonth <= 29);
-  if (early) return '13:00:00.000';
+  if (isSpxEarlyClose(date)) return '13:00:00.000';
   return expiresToday ? '16:00:00.000' : '16:15:00.000';
 }
 

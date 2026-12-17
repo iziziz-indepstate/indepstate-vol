@@ -804,6 +804,10 @@ select option {
   min-height: 0;
 }
 
+.widget-uplot-host-fixed-spacing {
+  overflow: auto hidden;
+}
+
 .widget-card-flow-expiration .widget-chart-legend {
   flex-shrink: 0;
   max-height: 48px;
