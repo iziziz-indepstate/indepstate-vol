@@ -3,6 +3,9 @@ import { isSpxEarlyClose } from './spx-session.mjs';
 
 const minuteMs = 60_000;
 const bucketMs = 5 * minuteMs;
+const observationWeightHalfLifeMinutes = 30;
+const forecastSlopeHalfLifeMinutes = 30;
+const forecastDecayPerMinute = Math.LN2 / forecastSlopeHalfLifeMinutes;
 const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 });
@@ -50,8 +53,7 @@ function addSpot(bucket, ms, price) {
   }
 }
 
-function fitProjection(points, side, { min, max }) {
-  const samples = points.filter((point) => point[side] !== null);
+function fitLinearProjection(samples, side, { min, max }) {
   if (samples.length < 2) return null;
 
   const start = samples[0].ms;
@@ -77,7 +79,37 @@ function fitProjection(points, side, { min, max }) {
   };
 }
 
-function appendSession(points, session) {
+function fitDecayingProjection(samples, side, { min, max }) {
+  if (samples.length < 3) return null;
+
+  const anchor = samples.at(-1);
+  let sumWeights = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let sumXX = 0;
+  let sumXY = 0;
+  for (const point of samples) {
+    const x = (point.ms - anchor.ms) / minuteMs;
+    const y = point[side] - anchor[side];
+    const weight = 2 ** (x / observationWeightHalfLifeMinutes);
+    sumWeights += weight;
+    sumX += weight * x;
+    sumY += weight * y;
+    sumXX += weight * x * x;
+    sumXY += weight * x * y;
+  }
+  const slope = (sumWeights * sumXY - sumX * sumY) / (sumWeights * sumXX - sumX * sumX);
+  return (ms) => {
+    if (ms < anchor.ms) return null;
+    const elapsedMinutes = (ms - anchor.ms) / minuteMs;
+    // Integrate the decaying slope starting at the latest observed centroid.
+    const effectiveMinutes = -Math.expm1(-forecastDecayPerMinute * elapsedMinutes) / forecastDecayPerMinute;
+    const projected = anchor[side] + slope * effectiveMinutes;
+    return Math.max(min, Math.min(max, projected));
+  };
+}
+
+function appendSession(points, session, fitProjection) {
   const times = [...session.buckets.keys()].sort((a, b) => a - b);
   if (!times.length) return;
   if (points.length) points.push({ ms: null });
@@ -96,8 +128,8 @@ function appendSession(points, session) {
     });
   }
   const beforeClose = sessionPoints.filter(({ ms }) => ms < session.close);
-  const callProjection = fitProjection(beforeClose, 'call', session.projectionBounds.call);
-  const putProjection = fitProjection(beforeClose, 'put', session.projectionBounds.put);
+  const callProjection = fitProjection(beforeClose.filter(({ call }) => call !== null), 'call', session.projectionBounds.call);
+  const putProjection = fitProjection(beforeClose.filter(({ put }) => put !== null), 'put', session.projectionBounds.put);
   for (const point of sessionPoints) points.push({
     ...point,
     callProjection: point.ms <= session.close ? callProjection?.(point.ms) ?? null : null,
@@ -111,7 +143,14 @@ function appendSession(points, session) {
   return session.close;
 }
 
-export function buildFlowCentroidSeries(history, { rthOnly = true } = {}) {
+export function normalizeFlowCentroidProjection(value) {
+  return value === 'decaying' ? 'decaying' : 'linear';
+}
+
+export function buildFlowCentroidSeries(history, { rthOnly = true, projection } = {}) {
+  const fitProjection = normalizeFlowCentroidProjection(projection) === 'decaying'
+    ? fitDecayingProjection
+    : fitLinearProjection;
   const sessions = new Map();
   for (const snapshot of history) {
     if (snapshot?.provider !== 'tape-contract' || snapshot.gammaClock) continue;
@@ -159,7 +198,7 @@ export function buildFlowCentroidSeries(history, { rthOnly = true } = {}) {
   const points = [];
   let lastSessionClose = null;
   for (const date of [...sessions.keys()].sort()) {
-    lastSessionClose = appendSession(points, sessions.get(date)) ?? lastSessionClose;
+    lastSessionClose = appendSession(points, sessions.get(date), fitProjection) ?? lastSessionClose;
   }
   return { points, lastSessionClose };
 }

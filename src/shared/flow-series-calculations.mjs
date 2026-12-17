@@ -4,7 +4,10 @@ import { buildOptionFlowBalancedTickSeries, buildOptionFlowTickSeries } from './
 
 export function calculateFlowSeries(type, history, config) {
   if (type === 'flow-centroids') {
-    return buildFlowCentroidSeries(history, { rthOnly: config?.flowDeltaRthOnly === true });
+    return buildFlowCentroidSeries(history, {
+      rthOnly: config?.flowDeltaRthOnly === true,
+      projection: config?.flowCentroidProjection
+    });
   }
   if (type === 'flow-delta') {
     const options = { rthOnly: config.flowDeltaRthOnly !== false };

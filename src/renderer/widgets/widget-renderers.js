@@ -1,5 +1,6 @@
 import { WIDGET_PARAM_NAMES } from './widget-params.js';
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
+import { normalizeFlowCentroidProjection } from '../../shared/flow-centroid-series.mjs';
 import {
   FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes,
   normalizeFlowTapeLookbackMinContracts
@@ -115,6 +116,7 @@ export function createWidgetCard(widget, definition, options = {}) {
   const targetDeltaValue = Number(widget?.config?.targetDelta ?? definition?.defaultConfig?.targetDelta ?? 0.25);
   const strikeWindowValue = parseOptionFlowStrikeWindow(widget?.config?.strikeWindow ?? definition?.defaultConfig?.strikeWindow) ?? 3;
   const flowDisplayModeValue = String(widget?.config?.flowDisplayMode ?? definition?.defaultConfig?.flowDisplayMode ?? 'cumulative');
+  const flowCentroidProjection = normalizeFlowCentroidProjection(widget.config?.flowCentroidProjection ?? definition?.defaultConfig?.flowCentroidProjection);
   const displayPointOffsetValue = String(widget?.config?.displayPointOffset ?? definition?.defaultConfig?.displayPointOffset ?? '');
   const displayPointLimitValue = String(widget?.config?.displayPointLimit ?? definition?.defaultConfig?.displayPointLimit ?? '');
   const expirationValue = String(widget?.config?.expiration ?? definition?.defaultConfig?.expiration ?? '');
@@ -163,6 +165,12 @@ export function createWidgetCard(widget, definition, options = {}) {
         ${controlsConfig.flowDeltaRthOnly ? `<label class="widget-control widget-control-checkbox">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY}" ${(widget?.config?.flowDeltaRthOnly ?? definition?.defaultConfig?.flowDeltaRthOnly) !== false ? 'checked' : ''} />
           <span>RTH Only</span>
+        </label>` : ''}
+        ${controlsConfig.flowCentroidProjection ? `<label class="widget-control">Projection
+          <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION}">
+            <option value="linear" ${flowCentroidProjection === 'linear' ? 'selected' : ''}>Linear</option>
+            <option value="decaying" ${flowCentroidProjection === 'decaying' ? 'selected' : ''}>Decaying</option>
+          </select>
         </label>` : ''}
         ${controlsConfig.excludeFlaggedTrades ? `<label class="widget-control widget-control-checkbox" title="Exclude trades with a non-empty condition_flag">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.EXCLUDE_FLAGGED_TRADES}" ${(widget?.config?.excludeFlaggedTrades ?? definition?.defaultConfig?.excludeFlaggedTrades) === true ? 'checked' : ''} />

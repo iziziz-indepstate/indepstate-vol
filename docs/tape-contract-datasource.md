@@ -236,7 +236,12 @@ Clearing the source clears this widget. When `keepPoints` drops old snapshots, t
 
 The widget uses either Tape Contract or Local. Tape Dumps. It plots five-minute SPX candles from the first, highest, lowest and last `underlying_price` observed in each interval. Index values between tape observations may be absent from the candles.
 
-The call and put lines each show the average strike weighted by traded contracts, using SPX and SPXW options that expire on their execution date in New York. Move over a point to see its price and contract volume. The dashed lines fit the available centroids and extend to that session's regular or early close. Each projection needs two populated intervals for its side. Missing observations leave gaps in the candles and observed centroids.
+The call and put lines each show the average strike weighted by traded contracts, using SPX and SPXW options that expire on their execution date in New York. Move over a point to see its price and contract volume or the projected centroid at that time. Missing observations leave gaps in the candles and observed centroids.
+
+Use **Projection** to choose how the dashed call and put lines are calculated through the regular or early session close. The choice is saved per widget.
+
+- **Linear** (default) uses equally weighted linear regression with at least two populated intervals per side. The line starts at the first populated interval and keeps a constant fitted slope until it reaches a strike bound.
+- **Decaying** needs at least three populated intervals per side. Observation weights halve for every 30 minutes of age. The line starts at the latest observed centroid, and its fitted slope halves every 30 minutes from that point.
 
 Each projection stays between the lowest and highest strikes with eligible traded volume for its own side in the selected session slice. A flat segment at a boundary means the fitted trend has reached that limit.
 

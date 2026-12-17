@@ -94,7 +94,10 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   const spxTime = Date.parse(`${spxDate}T14:35:12Z`);
   const spx = { ...trade, underlying: 'SPXW', executionDate: spxDate, executionTimeMs: spxTime,
     underlying_price: '$7,000', flowDelta: { date: spxDate, ms: spxTime, zeroDte: true, rth: true } };
-  batch.push(snapshot([spx], true));
+  const spxRecords = [0, 5, 10].map((minutes) => ({
+    ...spx, executionTimeMs: spxTime + minutes * 60_000
+  }));
+  batch.push(snapshot(spxRecords, true));
   const specs = [
     { id: 'a', type: 'flow-delta', config: { flowDeltaScope: 'compare', flowDeltaRthOnly: false } },
     { id: 'b', type: 'option-flow-tick', config: { strikeWindow: 'ALL', excludeFlaggedTrades: true, flowDisplayMode: 'ma-3m' } },
@@ -103,8 +106,15 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   ];
   assert.deepEqual(await analytics.buildSeries(batch, specs, signal()),
     Object.fromEntries(specs.map(({ id, type, config }) => [id, calculateFlowSeries(type, batch, config)])));
-  const liveResult = await analytics.buildSeries([snapshot([spx])], [specs.at(-1)], signal());
+  const liveResult = await analytics.buildSeries([snapshot(spxRecords)], [specs.at(-1)], signal());
   const archiveResult = await analytics.buildSeries([batch.at(-1)], [specs.at(-1)], signal());
   assert.deepEqual(liveResult, archiveResult);
   assert.equal(liveResult.d.points[0].candle.close, 7000);
+  assert.equal(liveResult.d.points.at(-1).callProjection, 7000);
+  assert.equal(liveResult.d.points[0].callProjection, 7000);
+
+  const decaying = { ...specs.at(-1), config: { flowCentroidProjection: 'decaying' } };
+  const switched = await analytics.buildSeries([batch.at(-1)], [decaying], signal());
+  assert.equal(switched.d.points[0].callProjection, null);
+  assert.equal(switched.d.points.at(-1).callProjection, 7000);
 });

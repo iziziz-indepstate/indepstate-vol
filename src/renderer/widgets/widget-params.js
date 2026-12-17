@@ -1,5 +1,6 @@
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 import { normalizeGammaParam } from '../../shared/gamma-flow-calculations.mjs';
+import { normalizeFlowCentroidProjection } from '../../shared/flow-centroid-series.mjs';
 import {
   FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts, normalizeFlowTapeMinutes
 } from '../../shared/flow-tape-history.mjs';
@@ -19,6 +20,7 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_DELTA_SCOPE: 'flowDeltaScope',
   FLOW_DELTA_VIEW: 'flowDeltaView',
   FLOW_DELTA_RTH_ONLY: 'flowDeltaRthOnly',
+  FLOW_CENTROID_PROJECTION: 'flowCentroidProjection',
   FLOW_TAPE_DISPLAY: 'flowTapeDisplay',
   FLOW_TAPE_DECAY_MINUTES: 'flowTapeDecayMinutes',
   FLOW_TAPE_LOOKBACK_ENABLED: 'flowTapeLookbackEnabled',
@@ -98,6 +100,8 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
       return str === 'split' ? 'split' : 'total';
     case WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY:
       return rawValue !== false && rawValue !== 'false';
+    case WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION:
+      return normalizeFlowCentroidProjection(str);
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY:
       return str === 'net' ? 'net' : 'gross';
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES:
@@ -146,6 +150,7 @@ export function shouldRefreshOnWidgetParamChange(paramName) {
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY
+    || paramName === WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED

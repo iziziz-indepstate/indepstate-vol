@@ -27,8 +27,8 @@ export const flowCentroidWidget = {
   optionFlow: true,
   flowEasternTime: true,
   hoverTooltip: true,
-  defaultConfig: { flowDeltaRthOnly: false, displayPointLimit: 100 },
-  controls: { flowDeltaRthOnly: true, displayPointLimit: true },
+  defaultConfig: { flowDeltaRthOnly: false, displayPointLimit: 100, flowCentroidProjection: 'linear' },
+  controls: { flowDeltaRthOnly: true, displayPointLimit: true, flowCentroidProjection: true },
   buildTimeSeries(history, widget) {
     return flowCentroidWidget.formatFlowSeries(calculateFlowSeries('flow-centroids', history, widget?.config), widget);
   },

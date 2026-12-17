@@ -1639,6 +1639,7 @@ async function renderWidgets() {
     if (target.type !== 'flow-tape' && (isFlowTapeLookbackParam(paramName)
       || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED
       || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES)) return false;
+    if (paramName === WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION && target.type !== 'flow-centroids') return false;
 
     target.config ||= {};
     const definition = getWidgetDefinition(target.type);
