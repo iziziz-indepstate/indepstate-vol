@@ -20,7 +20,7 @@ function currentTooltip(row, netMode, bar) {
   return `<strong>${formatContracts(row.strike)}</strong>${details.map((detail) => `<div>${detail}</div>`).join('')}`;
 }
 
-function historicalTooltip({ strike, history }, lookbackMinutes) {
+function historicalTooltip({ strike, call, put, history }, lookbackMinutes) {
   const values = history.map((entry, index) => {
     const minutes = lookbackMinutes[index];
     if (minutes === 0) return '';
@@ -29,7 +29,8 @@ function historicalTooltip({ strike, history }, lookbackMinutes) {
   }).join('');
   return `<strong>${formatContracts(strike)}</strong>
     <table><thead><tr><td></td><th scope="col">Call</th><th scope="col">Put</th></tr></thead>
-      <tbody>${values}</tbody></table>`;
+      <tbody><tr><th scope="row">Now</th><td>${formatNet(call?.net ?? 0)}</td><td>${formatNet(put?.net ?? 0)}</td></tr>
+      ${values}</tbody></table>`;
 }
 
 function rowLabel(row, netMode, lookbackMinutes) {
