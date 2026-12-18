@@ -78,6 +78,9 @@ test('live polls and the saved CSV use the same TICK strike window for an execut
         timestamp: new Date(now).toISOString(),
         underlying_price: spot,
         strike: spot + strike * 5,
+        iv: strike === 1 ? 0.2 : '20%',
+        iv_unit: strike === 1 ? 'decimal' : undefined,
+        option_delta: strike === 0 ? 0.35 : undefined,
         size_contracts: strike === 0 ? 100 : 50,
         call_put: 'CALL',
         condition_flag: ''
@@ -99,6 +102,11 @@ test('live polls and the saved CSV use the same TICK strike window for an execut
   }
   assert.deepEqual(buildFlowDeltaSeries(live, 'all').points.map((point) => point.value),
     buildFlowDeltaSeries(history, 'all').points.map((point) => point.value));
+  const deltas = (snapshots) => snapshots.flatMap(({ tape }) => tape.records.map(({ flowDelta }) => flowDelta.absOptionDelta));
+  assert.deepEqual(deltas(live), deltas(history));
+  assert.equal(deltas(history)[3], 0.35);
+  const slice = { strikeFilter: 'custom', customRange: '0.35-0.35' };
+  assert.equal(buildFlowDeltaSeries(history, 'all', slice).points.at(-1).value, -6250);
 });
 
 test('backfills drained trades and splits them by local receipt date', async (t) => {

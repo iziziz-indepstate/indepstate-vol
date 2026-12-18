@@ -1640,6 +1640,9 @@ async function renderWidgets() {
       || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_ENABLED
       || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES)) return false;
     if (paramName === WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION && target.type !== 'flow-centroids') return false;
+    if (target.type !== 'flow-delta' && (paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_STRIKE_FILTER
+      || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_CUSTOM_RANGE
+      || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_SCALE)) return false;
 
     target.config ||= {};
     const definition = getWidgetDefinition(target.type);
@@ -1668,7 +1671,9 @@ async function renderWidgets() {
   root.querySelectorAll(widgetParamSelector).forEach((input) => {
     const wid = input.dataset[WIDGET_PARAM_DATASET.WIDGET_ID];
     const paramName = input.dataset[WIDGET_PARAM_DATASET.PARAM_NAME];
-    const commitsNumberOnChange = isFlowTapeLookbackParam(paramName) || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES;
+    const isCustomDeltaRange = paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_CUSTOM_RANGE;
+    const commitsOnChange = isCustomDeltaRange || isFlowTapeLookbackParam(paramName)
+      || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES;
     const isStrikeFilter = paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MIN_STRIKE
       || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_MAX_STRIKE;
     let strikeInputTimer;
@@ -1683,7 +1688,7 @@ async function renderWidgets() {
     }
 
     input.addEventListener('input', () => {
-      if (commitsNumberOnChange) return;
+      if (commitsOnChange) return;
       if (!isStrikeFilter) return applyInput();
       clearTimeout(strikeInputTimer);
       strikeInputTimer = setTimeout(() => {
@@ -1699,13 +1704,17 @@ async function renderWidgets() {
       }
       const rawValue = evt.target.type === 'checkbox' ? evt.target.checked : evt.target.value;
       if (!setWidgetParamValue(wid, paramName, rawValue)) return;
-      if (commitsNumberOnChange) {
+      if (commitsOnChange) {
         input.value = tab.widgets.find((widget) => widget.id === wid).config[paramName];
       }
       if (shouldRefreshOnWidgetParamChange(paramName)) {
         refreshWidget(wid).catch((err) => console.error('Failed to refresh widget param change', err));
       }
       persistUiState();
+    });
+
+    if (isCustomDeltaRange) input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') input.blur();
     });
 
     input.addEventListener('click', (evt) => {

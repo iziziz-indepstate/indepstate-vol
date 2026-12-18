@@ -109,6 +109,27 @@ test('local time formatting and responsive splits only label existing observatio
   assert.ok([...narrow, ...wide].every((x) => Number.isInteger(x) && x >= 2 && x <= 99));
 });
 
+test('line tooltips hit the visible segment in plot coordinates and return an actual observation', () => {
+  function line(name, data) {
+    return { dataset: { data, tooltipFormatter: ({ dataIndex }) => [name, data[dataIndex]] } };
+  }
+  const lower = line('OTM', [1_000_000, 1_000_000, 1_000_000]);
+  const steep = line('ATM', [10_000_000, 100_000_000, null]);
+  const gap = line('ITM', [20_000_000, null, 20_000_000]);
+  const y = (value) => 200 - Math.asinh(value / 1_000_000) * 28;
+  const chart = {
+    _lastBuild: { labels: ['a', 'b', 'c'], visible: [lower, steep, gap] },
+    _plot: { valToPos: (value, scale) => scale === 'x' ? value * 100 : y(value) }
+  };
+  const at = (x, py, idx) => UPlotWidgetChart.prototype._nearestLineTooltip.call(chart, x, py, idx);
+  const overSteep = 0.6 * y(10_000_000) + 0.4 * y(100_000_000);
+  assert.deepEqual(at(40, overSteep, 0), ['ATM', 10_000_000]);
+  assert.deepEqual(at(50, y(1_000_000), 1), ['OTM', 1_000_000]);
+  assert.deepEqual(at(100, y(20_000_000), 1), []);
+  chart._lastBuild.visible = [lower, gap];
+  assert.deepEqual(at(40, overSteep, 0), []);
+});
+
 test('calendar labels and day boundaries follow the displayed time zone', () => {
   const timestamps = ['2026-12-31T23:59:00Z', '2027-01-01T04:59:00Z', '2027-01-01T05:01:00Z'];
   assert.deepEqual(flowAxisCalendar(timestamps.slice(0, 2), true), { boundaries: [], dateLabels: [] });

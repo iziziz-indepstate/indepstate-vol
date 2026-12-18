@@ -220,11 +220,23 @@ Use **Min** and **Max** to limit the displayed strikes. **All strikes** temporar
 
 ## Flow. Delta Widget
 
-`Flow. Delta` sums the signed USD deltas published by SpotGamma for SPX and SPXW. **All** includes all received strikes and expirations and is the default. **0DTE** includes only trades whose expiration matches their execution date in New York. **0DTE + All** compares 0DTE trades with the remaining trades on the same timeline and USD scale. The All series in comparison mode uses dashed, partially transparent lines. Changing modes rebuilds the line from that session's first available trade.
+`Flow. Delta` sums the signed USD deltas published by SpotGamma for SPX and SPXW. **All** includes all expirations and is the default expiration mode. **0DTE** includes only trades whose expiration matches their execution date in New York. **0DTE + All** compares 0DTE trades with the remaining trades on the same timeline and USD scale. The All series in comparison mode uses dashed, partially transparent lines. Changing modes rebuilds the line from that session's first available trade.
 
 The **View** control switches between **Total** (the default) and **Put / Call**. Split mode shows blue puts and orange calls on the same USD scale. Trades without an option type contribute to Total. The widget reports how many are omitted in split mode.
 
 The receiver accepts SpotGamma amounts with currency notation or K, M and B suffixes. Producers can also send a numeric `signed_delta_usd` or set `delta_unit` to `usd` for a numeric `delta`. The contribution already reflects trade direction and size. For dated replay, supply a dated `executed_at` or `timestamp`. A live time-only timestamp uses the sender's local date when it agrees with the receipt date. The legacy SpotGamma publisher can label browser-local times as New York. IS-VOL uses the machine's time zone for that batch when a recent print is in the future in New York and is consistent with the local clock.
+
+**Strike |Δ|** defaults to **All strikes**. **OTM** includes values below 0.45, **ATM** includes 0.45 through 0.55, and **ITM** includes values above 0.55. Enter an inclusive range such as `0.15-0.35` under **Custom**. Both bounds must be between 0 and 1, with the smaller value first. The filter uses the same absolute delta bounds for calls and puts and applies before summing signed USD amounts.
+
+Choose **OTM + ATM + ITM** to plot all three slices together. In **Total**, OTM is sky blue, ATM is amber, and ITM is violet. In **Put / Call**, puts use sky blue, blue, and violet, and calls use yellow, amber, and orange in OTM, ATM, ITM order. In **0DTE + All**, each solid line shows 0DTE and its dashed counterpart shows the remaining expirations. Hover over a legend swatch to see its label, or click it to hide or show its line.
+
+The combined preset defaults to **Scale → Compressed**. All lines share a USD axis that stays nearly linear close to zero and compresses larger magnitudes in both directions. Use **Linear** for evenly spaced dollar intervals. Changing the scale preserves the totals and the visible lines.
+
+Hover over the information icon next to the legend to see the latest cumulative USD totals for each slice. The tooltip follows the selected expiration and view settings.
+
+Hover near a line to see its slice, expiration group, and cumulative signed delta in USD at the nearest plotted observation. Both tooltips abbreviate amounts using K, M, and B. The displayed amount is the same on compressed and linear scales.
+
+The filter uses the execution's `option_delta` when the producer supplies a delta from −1 to 1. Otherwise it estimates delta from the trade's underlying price, strike, IV, and time to settlement using Black–Scholes with zero rates and dividend yield. It assumes PM settlement for SPXW and for SPX-labeled prints on nonstandard monthly expiration dates or during the regular session on their expiration date. Live and archived trades use the same estimate. Trades with usable USD amounts and missing option delta are counted separately when a slice is selected.
 
 **RTH Only** is enabled by default and uses regular New York trading hours with the SPXW expiration cutoff and the standard early closes. Turn it off to include trades at every hour available in the source. Live mode uses the latest eligible New York date in retained history. Archive totals restart on each New York date. Each plotted point is the running total at the last eligible trade of its minute.
 

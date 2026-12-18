@@ -42,6 +42,9 @@ function normalizeTrade(row, captureZone) {
   });
   if (!record.underlying || !isDate(record.expiration) || !(record.strike > 0) || !(record.size_contracts > 0)) return null;
   record.oi = number(row.oi);
+  if (row.IV.endsWith('%')) record.iv_unit = 'percent';
+  else if (row.iv_unit) record.iv_unit = row.iv_unit;
+  if (row.option_delta) record.option_delta = row.option_delta;
   if (segment) record.session_segment = segment;
   return { date, ms, record };
 }
@@ -53,13 +56,14 @@ function parseCapture(csv, startDate, endDate) {
   const timestampIndex = header.indexOf('timestamp');
   if (rows.length && !rows.some((row) => TRADE_TIME.test(row[timestampIndex]?.trim()))) return null;
   const captureZone = captureZoneForRows(rows, header.indexOf('timezone'));
-  const executionIndex = header.indexOf('executed_at');
+  const optionalColumns = ['executed_at', 'option_delta', 'iv_unit']
+    .map((key) => [key, header.indexOf(key)]).filter(([, index]) => index >= 0);
   const trades = [];
   let skipped = 0;
   for (const fields of rows) {
     if (fields.length !== header.length) { skipped++; continue; }
     const row = Object.fromEntries(COLUMNS.map((key, index) => [key, fields[indices[index]].trim()]));
-    if (executionIndex >= 0) row.executed_at = fields[executionIndex].trim();
+    for (const [key, index] of optionalColumns) row[key] = fields[index].trim();
     const trade = normalizeTrade(row, captureZone);
     if (!trade) { skipped++; continue; }
     if ((!startDate || trade.date >= startDate) && (!endDate || trade.date <= endDate)) trades.push(trade);

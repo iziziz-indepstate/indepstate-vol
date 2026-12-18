@@ -2,6 +2,9 @@ import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-win
 import { normalizeGammaParam } from '../../shared/gamma-flow-calculations.mjs';
 import { normalizeFlowCentroidProjection } from '../../shared/flow-centroid-series.mjs';
 import {
+  FLOW_DELTA_CUSTOM_RANGE, normalizeFlowDeltaStrikeFilter, parseFlowDeltaRange
+} from '../../shared/flow-delta-series.mjs';
+import {
   FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts, normalizeFlowTapeMinutes
 } from '../../shared/flow-tape-history.mjs';
 
@@ -20,6 +23,9 @@ export const WIDGET_PARAM_NAMES = Object.freeze({
   FLOW_DELTA_SCOPE: 'flowDeltaScope',
   FLOW_DELTA_VIEW: 'flowDeltaView',
   FLOW_DELTA_RTH_ONLY: 'flowDeltaRthOnly',
+  FLOW_DELTA_STRIKE_FILTER: 'flowDeltaStrikeFilter',
+  FLOW_DELTA_CUSTOM_RANGE: 'flowDeltaCustomRange',
+  FLOW_DELTA_SCALE: 'flowDeltaScale',
   FLOW_CENTROID_PROJECTION: 'flowCentroidProjection',
   FLOW_TAPE_DISPLAY: 'flowTapeDisplay',
   FLOW_TAPE_DECAY_MINUTES: 'flowTapeDecayMinutes',
@@ -100,6 +106,15 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
       return str === 'split' ? 'split' : 'total';
     case WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY:
       return rawValue !== false && rawValue !== 'false';
+    case WIDGET_PARAM_NAMES.FLOW_DELTA_STRIKE_FILTER:
+      return normalizeFlowDeltaStrikeFilter(str);
+    case WIDGET_PARAM_NAMES.FLOW_DELTA_SCALE:
+      return str === 'linear' ? 'linear' : 'compressed';
+    case WIDGET_PARAM_NAMES.FLOW_DELTA_CUSTOM_RANGE: {
+      const { min, max } = parseFlowDeltaRange(str) ?? parseFlowDeltaRange(currentValue)
+        ?? parseFlowDeltaRange(FLOW_DELTA_CUSTOM_RANGE);
+      return `${min}-${max}`;
+    }
     case WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION:
       return normalizeFlowCentroidProjection(str);
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY:
@@ -150,6 +165,9 @@ export function shouldRefreshOnWidgetParamChange(paramName) {
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW
     || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY
+    || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_STRIKE_FILTER
+    || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_CUSTOM_RANGE
+    || paramName === WIDGET_PARAM_NAMES.FLOW_DELTA_SCALE
     || paramName === WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY
     || paramName === WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES

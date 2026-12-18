@@ -5,7 +5,7 @@ const {
 } = require('../local-tape-dumps/format.cjs');
 const { executionMs, localTime, parseSignedDeltaUsd } = require('../tape-contract-datasource/flow-delta.cjs');
 
-const RECORDER_COLUMNS = [...COLUMNS, 'executed_at'];
+const RECORDER_COLUMNS = [...COLUMNS, 'executed_at', 'option_delta', 'iv_unit'];
 const APPEND_BATCH_SIZE = 5_000;
 const SHUTDOWN_IDLE_TIMEOUT_MS = 5000;
 
@@ -40,7 +40,8 @@ function tradeRow(raw, trade, ms, receivedAt, sentAt) {
       'aggressor/buy_sell': trade.aggressor_buy_sell, 'condition/flag': trade.condition_flag,
       'trade_id/sequence': trade.trade_id_sequence, complex_order_id: trade.complex_order_id,
       exchange: trade.exchange, IV: trade.iv, delta: parseSignedDeltaUsd(raw), gamma: raw.gamma,
-      oi: raw.oi, tape_id: raw.tape_id, executed_at: new Date(ms).toISOString()
+      oi: raw.oi, tape_id: raw.tape_id, executed_at: new Date(ms).toISOString(),
+      option_delta: raw.option_delta, iv_unit: raw.iv_unit
     }
   };
 }

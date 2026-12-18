@@ -86,7 +86,7 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   t.after(() => analytics.destroy());
   const batch = [snapshot([
     { ...trade, underlying_price: 7000, executionTimeMs: now, executionDate: expiration,
-      flowDelta: { date: expiration, ms: now, amount: 125, zeroDte: true, rth: true } },
+      flowDelta: { date: expiration, ms: now, amount: 125, zeroDte: true, rth: true, absOptionDelta: 0.55 } },
     { ...trade, strike: 7010, condition_flag: 'FLAG', executionTimeMs: now - 60_000,
       flowDelta: { date: expiration, ms: now - 60_000, amount: -200, zeroDte: false, rth: false } }
   ], true)];
@@ -99,7 +99,7 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   }));
   batch.push(snapshot(spxRecords, true));
   const specs = [
-    { id: 'a', type: 'flow-delta', config: { flowDeltaScope: 'compare', flowDeltaRthOnly: false } },
+    { id: 'a', type: 'flow-delta', config: { flowDeltaScope: 'compare', flowDeltaRthOnly: false, flowDeltaStrikeFilter: 'slices' } },
     { id: 'b', type: 'option-flow-tick', config: { strikeWindow: 'ALL', excludeFlaggedTrades: true, flowDisplayMode: 'ma-3m' } },
     { id: 'c', type: 'option-flow-balanced-tick', config: { strikeWindow: 'ALL' } },
     { id: 'd', type: 'flow-centroids', config: {} }

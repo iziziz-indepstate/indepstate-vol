@@ -56,6 +56,7 @@ test('reads execution dates, normalizes current CSV, and merges repeated capture
   assert.equal(row.gamma, -35_000);
   assert.equal(row.strike, 7020);
   assert.equal(row.flowDelta.amount, 1_200_000);
+  assert.ok(Number.isFinite(row.flowDelta.absOptionDelta));
   assert.notEqual(row._dedupeKey, regular.tape.records[1]._dedupeKey);
   assert.equal(eth.tape.records[0].session_segment, 'ETH');
   assert.equal(eth.time, '2026-12-10T21:53:55.000Z');

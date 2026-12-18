@@ -1,4 +1,4 @@
-import { WIDGET_PARAM_NAMES } from './widget-params.js';
+import { WIDGET_PARAM_NAMES, normalizeWidgetParamValue } from './widget-params.js';
 import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-window.mjs';
 import { normalizeFlowCentroidProjection } from '../../shared/flow-centroid-series.mjs';
 import {
@@ -13,6 +13,7 @@ import { drawCandles, rangeWithCandles } from './ohlc-plot.mjs';
 let chartJsLoadPromise = null;
 let uPlotLoadPromise = null;
 const POINT_CLICK_EVENT = 'chart.pointClick';
+const lineHoverRadius = 8;
 const flowDeltaAxisSize = 60;
 const fixedPlotYAxisWidth = 46;
 const fixedPlotRightPadding = 52;
@@ -22,6 +23,30 @@ const flowDeltaAxisFormat = new Intl.NumberFormat('en-US', {
 const flowDeltaAxisTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit'
 });
+
+function flowDeltaCompressedSplits(plot, _axis, min, max) {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
+  const threshold = plot.scales.y.asinh;
+  const magnitude = Math.max(-min, max);
+  const firstDecade = 10 ** Math.floor(Math.log10(Math.max(0.1, Math.min(magnitude, threshold) / 100)));
+  const zeroPos = plot.valToPos(0, 'y');
+  const ticks = [0];
+  for (const sign of [-1, 1]) {
+    const edge = sign < 0 ? -min : max;
+    let lastPos = zeroPos;
+    for (let decade = firstDecade; decade <= edge; decade *= 10) {
+      for (const unit of [1, 2, 5]) {
+        const tick = decade * unit;
+        if (tick > edge) break;
+        const at = plot.valToPos(sign * tick, 'y');
+        if (Math.abs(lastPos - at) < 26) continue;
+        ticks.push(sign * tick);
+        lastPos = at;
+      }
+    }
+  }
+  return ticks.sort((a, b) => a - b);
+}
 
 export function chartRuntimeForDefinition(definition) {
   return definition?.chartRuntime || 'chartjs';
@@ -83,12 +108,41 @@ function flowTapeLookbackControls(widget) {
   </div>`;
 }
 
+function flowDeltaStrikeControls(widget) {
+  const { FLOW_DELTA_STRIKE_FILTER, FLOW_DELTA_CUSTOM_RANGE, FLOW_DELTA_SCALE } = WIDGET_PARAM_NAMES;
+  const filter = normalizeWidgetParamValue(FLOW_DELTA_STRIKE_FILTER, widget.config?.flowDeltaStrikeFilter);
+  const range = normalizeWidgetParamValue(FLOW_DELTA_CUSTOM_RANGE, widget.config?.flowDeltaCustomRange);
+  const scale = normalizeWidgetParamValue(FLOW_DELTA_SCALE, widget.config?.flowDeltaScale);
+  const options = [
+    ['all', 'All strikes'], ['otm', 'OTM'], ['atm', 'ATM'], ['itm', 'ITM'],
+    ['slices', 'OTM + ATM + ITM'], ['custom', 'Custom']
+  ];
+  return `<div class="flow-delta-strike-controls">
+    <label class="widget-control" title="Strike delta filter">
+      <select aria-label="Strike delta filter" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${FLOW_DELTA_STRIKE_FILTER}">
+        ${options.map(([value, name]) => `<option value="${value}" ${value === filter ? 'selected' : ''}>${name}</option>`).join('')}
+      </select>
+    </label>
+    <label class="widget-control flow-delta-custom-range" title="Inclusive absolute delta range from 0 to 1, for example 0.45-0.55">
+      <input type="text" aria-label="Custom absolute delta range (min-max)" spellcheck="false"
+        data-widget-param-widget-id="${widget.id}" data-widget-param-name="${FLOW_DELTA_CUSTOM_RANGE}" value="${range}" />
+    </label>
+    <label class="widget-control flow-delta-scale" title="Scale in USD. Compressed makes smaller moves easier to see.">
+      <select aria-label="Flow Delta scale" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${FLOW_DELTA_SCALE}">
+        <option value="compressed" ${scale === 'compressed' ? 'selected' : ''}>Compressed</option>
+        <option value="linear" ${scale === 'linear' ? 'selected' : ''}>Linear</option>
+      </select>
+    </label>
+  </div>`;
+}
+
 export function createWidgetCard(widget, definition, options = {}) {
   const card = document.createElement('article');
   card.className = 'widget-card';
   if ([2, 3].includes(definition?.heightUnits)) card.dataset.heightUnits = String(definition.heightUnits);
   if (definition?.gammaFlow) card.classList.add('widget-card-gamma');
   if (fitsPlotToCard(definition)) card.classList.add('widget-card-flow-expiration');
+  if (definition?.flowDelta) card.classList.add('widget-card-flow-delta');
   if (definition?.controls?.flowTape) card.classList.add('widget-card-flow-tape');
   if (widget.collapsed) card.classList.add('widget-card-collapsed');
   if (definition?.mode === 'table' && definition?.wide !== false) card.classList.add('widget-card-wide');
@@ -149,22 +203,25 @@ export function createWidgetCard(widget, definition, options = {}) {
         </label>${options.archive ? '' : `<label class="widget-control" title="Minutes since the last trade until the bar reaches minimum opacity (0 disables decay)">Decay (min)
           <input type="number" step="any" min="0" aria-label="Decay in minutes" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES}" value="${normalizeFlowTapeDecayMinutes(widget.config?.flowTapeDecayMinutes)}" />
         </label>${flowTapeLookbackControls(widget)}`}` : ''}
-        ${controlsConfig.flowDeltaScope ? `<label class="widget-control">Expiration
-          <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
+        ${controlsConfig.flowDeltaScope ? `<label class="widget-control" title="Expiration">
+          ${definition.flowDelta ? '' : 'Expiration'}
+          <select aria-label="Expiration" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_SCOPE}">
             <option value="all" ${!['0dte', 'compare'].includes(widget?.config?.flowDeltaScope) ? 'selected' : ''}>All</option>
             <option value="0dte" ${widget?.config?.flowDeltaScope === '0dte' ? 'selected' : ''}>0DTE</option>
             <option value="compare" ${widget?.config?.flowDeltaScope === 'compare' ? 'selected' : ''}>0DTE + All</option>
           </select>
         </label>` : ''}
-        ${controlsConfig.flowDeltaView ? `<label class="widget-control">View
-          <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW}">
+        ${controlsConfig.flowDeltaView ? `<label class="widget-control" title="View">
+          ${definition.flowDelta ? '' : 'View'}
+          <select aria-label="View" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_VIEW}">
             <option value="total" ${widget?.config?.flowDeltaView !== 'split' ? 'selected' : ''}>Total</option>
             <option value="split" ${widget?.config?.flowDeltaView === 'split' ? 'selected' : ''}>Put / Call</option>
           </select>
         </label>` : ''}
-        ${controlsConfig.flowDeltaRthOnly ? `<label class="widget-control widget-control-checkbox">
+        ${controlsConfig.flowDeltaStrikeFilter ? flowDeltaStrikeControls(widget) : ''}
+        ${controlsConfig.flowDeltaRthOnly ? `<label class="widget-control widget-control-checkbox" title="Regular trading hours only">
           <input type="checkbox" data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_DELTA_RTH_ONLY}" ${(widget?.config?.flowDeltaRthOnly ?? definition?.defaultConfig?.flowDeltaRthOnly) !== false ? 'checked' : ''} />
-          <span>RTH Only</span>
+          <span>${definition.flowDelta ? 'RTH' : 'RTH Only'}</span>
         </label>` : ''}
         ${controlsConfig.flowCentroidProjection ? `<label class="widget-control">Projection
           <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION}">
@@ -483,10 +540,15 @@ export class UPlotWidgetChart {
     this._plotClickHandler = null;
     this._interestUnsubscribe = null;
     this._pointClickEnabled = false;
-    this._seriesSignature = '';
+    this._plotSignature = '';
     this._lastBuild = { labels: [], visible: [] };
     this._legend = document.createElement('div');
     this._legend.className = 'widget-chart-legend';
+    if (this.definition.flowDelta) {
+      this._legendRow = document.createElement('div');
+      this._legendRow.className = 'widget-flow-delta-legend-row';
+      this._legendRow.replaceChildren(this._legend);
+    }
     this._plotHost = document.createElement('div');
     this._plotHost.className = 'widget-uplot-host';
     if (this.definition.pointSpacingPx) this._plotHost.classList.add('widget-uplot-host-fixed-spacing');
@@ -504,7 +566,7 @@ export class UPlotWidgetChart {
     this._tooltip = document.createElement('div');
     this._tooltip.className = 'widget-uplot-tooltip';
     this._tooltip.hidden = true;
-    this.host.replaceChildren(this._chartTitle, this._legend, this._summary, this._plotHost, this._tooltip);
+    this.host.replaceChildren(this._chartTitle, this._legendRow ?? this._legend, this._summary, this._plotHost, this._tooltip);
     if (fitPlotToCard && typeof ResizeObserver !== 'undefined') {
       this._plotResizeObserver = new ResizeObserver(() => {
         const { width, height } = this._plotSize(this._lastBuild.labels.length);
@@ -575,6 +637,7 @@ export class UPlotWidgetChart {
     const hasUnderlying = visible.some(({ dataset }) => dataset.yAxisID === 'underlying');
     const hasCandles = visible.some(({ dataset }) => dataset.candles);
     const eastern = this.definition.flowDelta || this.definition.flowEasternTime;
+    const asinh = this.options.flowDeltaAsinh;
     return {
       width,
       height,
@@ -588,12 +651,21 @@ export class UPlotWidgetChart {
         } } : hasCandles ? { range: (_plot, min, max) => [(min ?? 0) - 0.6, (max ?? 0) + 0.6] } : {}) },
         ...(hasCandles ? { y: { range: (_plot, min, max) => rangeWithCandles(min, max,
           this._lastBuild.visible.find(({ dataset }) => dataset.candles)?.dataset.candles ?? []) } } : {}),
-        ...(this.definition.showZeroLine ? { y: { range: (_u, min, max) => {
-          const low = Math.min(0, min ?? 0);
-          const high = Math.max(0, max ?? 0);
-          const padding = Math.max(0.1, (high - low) * 0.08);
-          return [low - padding, high + padding];
-        } } } : {}),
+        ...(this.definition.showZeroLine ? { y: {
+          ...(asinh ? { distr: 4, asinh } : {}),
+          range: (_u, min, max) => {
+            const low = Math.min(0, min ?? 0);
+            const high = Math.max(0, max ?? 0);
+            if (asinh) {
+              const from = Math.asinh(low / asinh);
+              const to = Math.asinh(high / asinh);
+              const padding = Math.max(Math.asinh(0.1 / asinh), (to - from) * 0.08);
+              return [Math.sinh(from - padding) * asinh, Math.sinh(to + padding) * asinh];
+            }
+            const padding = Math.max(0.1, (high - low) * 0.08);
+            return [low - padding, high + padding];
+          }
+        } } : {}),
         ...(this.definition.gammaFlow ? {
           y: { range: (u, min, max) => this.options.scales?.y?.min != null ? [-1, 1]
             : [Math.min(0, min ?? 0) - Math.max(1, Math.abs(min || 0) * 0.05), Math.max(0, max ?? 0) + Math.max(1, Math.abs(max || 0) * 0.05)] },
@@ -637,6 +709,7 @@ export class UPlotWidgetChart {
           ...(this.definition.volPoints ? { label: 'vol pts',
             values: (_, vals) => vals.map((v) => Number(v).toFixed(2)) } : {}),
           ...(this.definition.flowDelta ? {
+            ...(asinh ? { splits: flowDeltaCompressedSplits } : {}),
             values: (_, vals) => vals.map((value) => flowDeltaAxisFormat.format(value))
           } : {}),
           ...(this.definition.gammaFlow ? { values: (_, vals) => vals.map((v) => new Intl.NumberFormat('en-US', {
@@ -772,19 +845,63 @@ export class UPlotWidgetChart {
     });
   }
 
+  _nearestLineTooltip(x, y, idx) {
+    const { labels, visible } = this._lastBuild;
+    if (labels[idx] == null) return [];
+    const plot = this._plot;
+    const first = Math.max(0, idx - 1);
+    const last = Math.min(labels.length - 1, idx + 1);
+    let bestDistance = lineHoverRadius;
+    let hit = null;
+    // Visit lines in drawing order so the top line wins when segments overlap.
+    for (const { dataset } of visible) {
+      if (!dataset.tooltipFormatter) continue;
+      const scale = dataset.yAxisID || 'y';
+      let previous = null;
+      for (let at = first; at <= last; at++) {
+        const value = dataValueAt(dataset, at, labels[at]);
+        if (!Number.isFinite(value)) {
+          previous = null;
+          continue;
+        }
+        const point = { x: plot.valToPos(at, 'x'), y: plot.valToPos(value, scale), at };
+        const start = previous ?? point;
+        const dx = point.x - start.x;
+        const dy = point.y - start.y;
+        const lengthSquared = dx * dx + dy * dy;
+        const projection = lengthSquared ? ((x - start.x) * dx + (y - start.y) * dy) / lengthSquared : 0;
+        const fraction = Math.max(0, Math.min(1, projection));
+        const distance = Math.hypot(x - start.x - fraction * dx, y - start.y - fraction * dy);
+        if (distance <= bestDistance) {
+          bestDistance = distance;
+          hit = { dataset, dataIndex: fraction < 0.5 ? start.at : at };
+        }
+        previous = point;
+      }
+    }
+    return hit?.dataset.tooltipFormatter(hit) ?? [];
+  }
+
   _bindPlotClick() {
     const over = this._plot?.over;
     if (!over || this._plotClickHandler) return;
     if (this.definition.hoverTooltip) {
       this._tooltipMove = (evt) => {
-        const position = evt.clientX - over.getBoundingClientRect().left;
+        const bounds = over.getBoundingClientRect();
+        const position = evt.clientX - bounds.left;
         const idx = this._plot.posToIdx(position);
-        const spacing = this.definition.pointSpacingPx;
-        const onPoint = !spacing || Math.abs(this._plot.valToPos(idx, 'x') - position) <= spacing / 2;
-        const dataset = this._lastBuild.visible.find(({ dataset }) => dataset.tooltipFormatter)?.dataset;
-        const lines = onPoint ? dataset?.tooltipFormatter?.({ dataIndex: idx, dataset }) || [] : [];
+        let lines;
+        if (this.definition.hoverTooltip === 'nearest-line') {
+          lines = this._nearestLineTooltip(position, evt.clientY - bounds.top, idx);
+        } else {
+          const spacing = this.definition.pointSpacingPx;
+          const onPoint = !spacing || Math.abs(this._plot.valToPos(idx, 'x') - position) <= spacing / 2;
+          const dataset = this._lastBuild.visible.find(({ dataset }) => dataset.tooltipFormatter)?.dataset;
+          lines = onPoint ? dataset?.tooltipFormatter?.({ dataIndex: idx, dataset }) || [] : [];
+        }
         this._tooltip.textContent = lines.join('\n');
         this._tooltip.hidden = !lines.length;
+        if (!lines.length) return;
         const rect = this._tooltip.getBoundingClientRect();
         this._tooltip.style.left = `${Math.max(8, Math.min(evt.clientX + 12, window.innerWidth - rect.width - 8))}px`;
         this._tooltip.style.top = `${Math.max(8, Math.min(evt.clientY + 12, window.innerHeight - rect.height - 8))}px`;
@@ -837,6 +954,8 @@ export class UPlotWidgetChart {
   }
 
   _renderLegend() {
+    const compact = this.options.compactLegend === true;
+    this._legend.className = compact ? 'widget-chart-legend widget-chart-legend-compact' : 'widget-chart-legend';
     const datasets = Array.isArray(this.data.datasets) ? this.data.datasets : [];
     const visibleItems = datasets
       .map((dataset, datasetIndex) => ({ dataset, datasetIndex }))
@@ -844,15 +963,29 @@ export class UPlotWidgetChart {
     if (!this._legendDisplay() || !visibleItems.length) {
       this._legend.replaceChildren();
       this._legend.hidden = true;
+      this._compactLegendSignature = null;
       return;
     }
 
     this._legend.hidden = false;
+    const signature = compact ? JSON.stringify(visibleItems.map(({ dataset, datasetIndex }) => [
+      datasetIndex, dataset.label, seriesColor(dataset, this.definition.color), seriesDash(dataset)
+    ])) : null;
+    if (compact && signature === this._compactLegendSignature) {
+      for (const button of this._legend.children) {
+        const visible = this.isDatasetVisible(Number(button.dataset.datasetIndex));
+        button.classList.toggle('is-hidden', !visible);
+        button.setAttribute('aria-pressed', String(visible));
+      }
+      return;
+    }
+    this._compactLegendSignature = signature;
     this._legend.replaceChildren(...visibleItems.map(({ dataset, datasetIndex }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'widget-chart-legend-item';
-      if (!this.isDatasetVisible(datasetIndex)) btn.classList.add('is-hidden');
+      const visible = this.isDatasetVisible(datasetIndex);
+      if (!visible) btn.classList.add('is-hidden');
       btn.dataset.datasetIndex = String(datasetIndex);
       const swatch = document.createElement('span');
       swatch.className = 'widget-chart-legend-swatch';
@@ -863,14 +996,48 @@ export class UPlotWidgetChart {
       } else {
         swatch.style.background = color;
       }
-      const label = document.createElement('span');
-      label.textContent = dataset?.label || `Series ${datasetIndex + 1}`;
-      btn.append(swatch, label);
+      const text = dataset?.label || `Series ${datasetIndex + 1}`;
+      btn.append(swatch);
+      if (compact) {
+        btn.title = text;
+        btn.setAttribute('aria-label', text);
+        btn.setAttribute('aria-pressed', String(visible));
+      } else {
+        const label = document.createElement('span');
+        label.textContent = text;
+        btn.append(label);
+      }
       btn.addEventListener('click', (evt) => {
         handleLegendClick(evt, { datasetIndex, index: datasetIndex }, { chart: this }, this.onLegendVisibilityChange);
       });
       return btn;
     }));
+  }
+
+  _renderFlowDeltaLegendSummary(text) {
+    if (!this._legendRow) return;
+    if (text && !this._legendInfo) {
+      const info = document.createElement('div');
+      info.className = 'widget-flow-delta-legend-info';
+      const trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'widget-flow-delta-legend-info-trigger';
+      trigger.textContent = 'i';
+      trigger.setAttribute('aria-label', 'OTM, ATM and ITM totals');
+      const tooltip = document.createElement('div');
+      tooltip.className = 'widget-flow-delta-legend-tooltip';
+      tooltip.id = `${this.host.id}-legend-totals`;
+      tooltip.setAttribute('role', 'tooltip');
+      trigger.setAttribute('aria-describedby', tooltip.id);
+      info.append(trigger, tooltip);
+      this._legendRow.append(info);
+      this._legendInfo = info;
+      this._legendSummary = tooltip;
+    }
+    if (this._legendInfo) {
+      this._legendInfo.hidden = !text;
+      if (this._legendSummary.textContent !== text) this._legendSummary.textContent = text;
+    }
   }
 
   update() {
@@ -882,6 +1049,7 @@ export class UPlotWidgetChart {
     this._summary.hidden = !summary;
     this._summary.textContent = summary || '';
     this._renderLegend();
+    this._renderFlowDeltaLegendSummary(this.options.flowDeltaLegendSummary || '');
     const { labels, columns, visible } = this._buildData();
     this._lastBuild = { labels, visible };
     if (this.definition.optionFlow) {
@@ -890,8 +1058,8 @@ export class UPlotWidgetChart {
       this._flowCalendar = flowAxisCalendar(this._flowTimestamps, this.definition.flowDelta || this.definition.flowEasternTime);
     }
     const opts = this._buildOptions(labels, visible);
-    const seriesSignature = this._signatureFor(visible);
-    const shouldRecreate = this._plot && this._seriesSignature !== seriesSignature;
+    const plotSignature = `${opts.scales.y?.asinh ?? 0}|${this._signatureFor(visible)}`;
+    const shouldRecreate = this._plot && this._plotSignature !== plotSignature;
     if (shouldRecreate) {
       this._unbindPlotClick();
       this._plot.destroy();
@@ -901,7 +1069,7 @@ export class UPlotWidgetChart {
 
     if (!this._plot) {
       this._plot = new this.UPlot(opts, columns, this._plotHost);
-      this._seriesSignature = seriesSignature;
+      this._plotSignature = plotSignature;
       this._bindPlotClick();
     } else {
       this._plot.setData(columns);

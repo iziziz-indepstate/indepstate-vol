@@ -100,6 +100,75 @@ function regularClose(date, expiresToday) {
   return expiresToday ? '16:00:00.000' : '16:15:00.000';
 }
 
+function positiveMarketNumber(value) {
+  const parsed = Number(String(value ?? '').trim().replace(/[$,]/g, ''));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function tradeVolatility(record) {
+  const raw = String(record.iv ?? '').trim();
+  const volatility = positiveMarketNumber(raw.replace(/%$/, ''));
+  if (volatility === null) return null;
+  if (raw.endsWith('%') || record.iv_unit === 'percent') return volatility / 100;
+  if (record.iv_unit === 'decimal') return volatility;
+  // Legacy prints contain either a decimal or the displayed percentage.
+  return volatility > 1 ? volatility / 100 : volatility;
+}
+
+// Standard normal CDF approximation, with absolute error below 8e-8.
+function normalCdf(x) {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const tail = Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI) * t
+    * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return x < 0 ? tail : 1 - tail;
+}
+
+function isStandardSpxExpiration(date) {
+  const day = new Date(`${date}T00:00:00Z`);
+  const monthlyFriday = day.getUTCDay() === 5 && day.getUTCDate() >= 15 && day.getUTCDate() <= 21;
+  if (monthlyFriday) return true;
+  if (day.getUTCDay() !== 4 || day.getUTCDate() < 14 || day.getUTCDate() > 20) return false;
+  const friday = new Date(day.getTime() + 86_400_000).toISOString().slice(0, 10);
+  return regularClose(friday, true) === null;
+}
+
+function optionDeltaMagnitude(record, root, ms, execution, expiryTimes) {
+  const supplied = String(record.option_delta ?? '').trim().replace('−', '-');
+  if (supplied !== '') {
+    const magnitude = Math.abs(Number(supplied));
+    if (magnitude <= 1) return magnitude;
+  }
+  if (!execution) return null;
+  const side = String(record.call_put ?? '').trim().toUpperCase();
+  const call = side === 'C' || side === 'CALL';
+  if (!call && side !== 'P' && side !== 'PUT') return null;
+  const spot = positiveMarketNumber(record.underlying_price);
+  const strike = positiveMarketNumber(record.strike);
+  const volatility = tradeVolatility(record);
+  if (!spot || !strike || !volatility) return null;
+
+  const expiration = String(record.expiration ?? '').trim();
+  if (!validDate(expiration)) return null;
+  // Some Tape exports label SPXW prints as SPX. Standard AM contracts cannot trade
+  // during the regular session on their settlement date.
+  const tradedAtSettlementOpen = execution.date === expiration && execution.clock >= OPEN;
+  const key = `${root}:${expiration}:${tradedAtSettlementOpen}`;
+  if (!expiryTimes.has(key)) {
+    const amSettled = root === 'SPX' && !tradedAtSettlementOpen && isStandardSpxExpiration(expiration);
+    const clock = amSettled ? OPEN : regularClose(expiration, true);
+    const end = clock
+      ? executionMs({ executed_at: `${expiration}T${clock}` }, ms, ms) : NaN;
+    expiryTimes.set(key, end);
+  }
+  const years = (expiryTimes.get(key) - ms) / (365 * 86_400_000);
+  if (!(years > 0)) return null;
+
+  // Black–Scholes with zero net carry and discounting. Tape has no rates or forward per trade.
+  const width = volatility * Math.sqrt(years);
+  const d1 = (Math.log(spot) - Math.log(strike)) / width + width / 2;
+  return normalCdf(call ? d1 : -d1);
+}
+
 function tapeExecutionsForBatch(records, sentAt, receivedAt, localZone) {
   const sent = Date.parse(sentAt);
   const batchZone = spotGammaBatchZone(records, sent, receivedAt, localZone);
@@ -112,6 +181,7 @@ function tapeExecutionsForBatch(records, sentAt, receivedAt, localZone) {
 function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone,
   executions = tapeExecutionsForBatch(records, sentAt, receivedAt, localZone)) {
   const received = localTime(receivedAt);
+  const expiryTimes = new Map();
   return records.map((record, index) => {
     const ms = executions[index];
     const execution = Number.isFinite(ms) ? localTime(ms) : null;
@@ -121,9 +191,11 @@ function tapeAnalyticsForBatch(records, sentAt, receivedAt, localZone,
     const { date, clock } = execution ?? received;
     const zeroDte = String(record.expiration ?? '').trim() === date;
     const close = regularClose(date, zeroDte);
+    const absOptionDelta = optionDeltaMagnitude(record, root, ms, execution, expiryTimes);
     analytics.flowDelta = {
       date, ms: execution ? ms : null, amount: execution ? parseSignedDeltaUsd(record) : null, zeroDte,
-      rth: Boolean(close && clock >= OPEN && clock <= close)
+      rth: Boolean(close && clock >= OPEN && clock <= close),
+      ...(Number.isFinite(absOptionDelta) ? { absOptionDelta } : {})
     };
     return analytics;
   });

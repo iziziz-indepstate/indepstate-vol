@@ -648,6 +648,80 @@ select option {
   border-radius: 0;
 }
 
+.widget-chart-legend-compact {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+
+.widget-chart-legend-compact .widget-chart-legend-item {
+  flex: 0 0 18px;
+  justify-content: center;
+  height: 18px;
+}
+
+.widget-chart-legend-compact .widget-chart-legend-swatch:not(.is-dashed) {
+  width: 14px;
+  height: 2px;
+}
+
+.widget-flow-delta-legend-row {
+  display: contents;
+}
+
+.widget-flow-delta-legend-row:has(.widget-flow-delta-legend-info:not([hidden])) {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.widget-flow-delta-legend-row:has(.widget-flow-delta-legend-info:not([hidden])) > .widget-chart-legend {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.widget-flow-delta-legend-info {
+  align-self: stretch;
+}
+
+.widget-flow-delta-legend-info-trigger {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  font: 600 11px/1 system-ui;
+  cursor: help;
+}
+
+.widget-flow-delta-legend-tooltip {
+  position: absolute;
+  z-index: 4;
+  top: 100%;
+  right: 0;
+  visibility: hidden;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.widget-flow-delta-legend-info:hover .widget-flow-delta-legend-tooltip,
+.widget-flow-delta-legend-info-trigger:focus-visible + .widget-flow-delta-legend-tooltip {
+  visibility: visible;
+}
+
 .widget-card-collapsed canvas,
 .widget-card-collapsed .widget-chart-host {
   display: none !important;
@@ -771,6 +845,22 @@ select option {
   min-width: 88px;
 }
 
+.flow-delta-strike-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.flow-delta-strike-controls:not(:has(option[value="custom"]:checked)) .flow-delta-custom-range,
+.flow-delta-strike-controls:not(:has(option[value="slices"]:checked)) .flow-delta-scale {
+  display: none;
+}
+
+.flow-delta-custom-range input {
+  width: 84px;
+}
+
 @container flow-expiration (max-width: 250px) {
   .widget-card-flow-expiration .widget-title {
     display: block;
@@ -788,6 +878,48 @@ select option {
   .widget-card-flow-expiration .widget-control {
     flex-wrap: wrap;
   }
+}
+
+.widget-card-flow-delta > .widget-title {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding-right: 30px;
+}
+
+.widget-card-flow-delta > .widget-title h3 {
+  min-width: 0;
+  max-width: 32%;
+  padding-right: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.widget-card-flow-delta .widget-controls {
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+  margin-top: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.widget-card-flow-delta .widget-control,
+.widget-card-flow-delta .flow-delta-strike-controls {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.widget-card-flow-delta .widget-controls .widget-control select {
+  field-sizing: content;
+  min-width: 0;
+  padding: 2px 3px;
+}
+
+.widget-card-flow-delta .flow-delta-custom-range input {
+  padding: 2px 4px;
 }
 
 .widget-card-flow-expiration .widget-chart-host {
