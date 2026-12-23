@@ -1,7 +1,6 @@
 import { FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS, FLOW_TAPE_DOTS } from '../../shared/flow-tape-history.mjs';
 
 const contracts = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 export const optionTypes = [
   { key: 'call', label: 'Call', color: '#f97316' },
   { key: 'put', label: 'Put', color: '#3b82f6' }
@@ -194,16 +193,6 @@ export function createFlowTapePlot(canvas) {
             context.fillRect(side === 'sell' ? center - matchedSize : center, y - barHeight / 2, matchedSize, barHeight);
           }
           if (opacity < 1) context.globalAlpha = 1;
-          if (rowHeight >= 18) {
-            const edge = side === 'sell' ? left - 3 : left + size + 3;
-            const space = side === 'sell' ? edge - strikeColumn : width - edge;
-            if (space > 8) {
-              context.font = `9px ${font}`;
-              context.textAlign = side === 'sell' ? 'right' : 'left';
-              context.fillStyle = textColor;
-              context.fillText(value >= 1000 ? compact.format(value) : formatContracts(value), edge, y, space);
-            }
-          }
         }
         if (!showDots) continue;
         for (const [age, past] of row.history.entries()) {
