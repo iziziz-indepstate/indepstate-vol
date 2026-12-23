@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFlowTapePlot } from '../src/renderer/widgets/flow-tape-plot.mjs';
+import { flowTapeWidget } from '../src/renderer/widgets/flow-tape-widget.js';
 import { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange, WIDGET_PARAM_NAMES } from '../src/renderer/widgets/widget-params.js';
 
 test('Flow Tape decay defaults to five minutes and zero disables it', () => {
@@ -81,17 +82,26 @@ test('Flow Tape draws mode-specific bars, decay and historical dots', (t) => {
   plot.destroy();
   assert.equal(timer, undefined);
 
-  const trackRows = [{
-    strike: 6000, call: { buy: 8, sell: 2, matched: 0 },
-    history: [{ call: [-2, 8], put: [0, 0] }]
-  }];
+  const trade = (side, size, time) => ({
+    provider: 'tape-contract',
+    tape: { records: [{ strike: 6000, call_put: 'CALL', aggressor_buy_sell: side, size_contracts: size, executionTimeMs: time }] }
+  });
+  const past = [trade('BUY', 10, now - 5 * minute), trade('SELL', 4, now - 2.5 * minute)];
+  const trackWidget = { config: { flowTapeDisplay: 'track' } };
+  const trackOptions = { lookbacks: [{ time: now - 2.5 * minute, history: past }] };
+  const current = [...past, trade('BUY', 2, now)];
+  const trackRows = flowTapeWidget.buildProfile(current, trackWidget, trackOptions).rows;
   const trackPlot = createFlowTapePlot(paint.canvas);
   trackPlot.resize(306, 30);
-  trackPlot.update(trackRows, { ...geometry, net: false, track: true, minContracts: 2 });
-  assert.deepEqual(draw(), [['#f97316', 100, 20], ['#f97316', 100, 80]]);
-  assert.deepEqual(dots.splice(0), [['#4ade80', 161, 7.5], ['#4ade80', 261, 7.5]]);
-  trackPlot.update(trackRows, { ...geometry, net: false, track: true, minContracts: 3 });
-  draw();
-  assert.deepEqual(dots, [['#4ade80', 261, 7.5]]);
+  trackPlot.setDecayMinutes(5);
+  trackPlot.update(trackRows, { ...geometry, net: false, minContracts: 4 });
+  assert.deepEqual(draw(), [['#f97316', 60, 20], ['#f97316', 100, 80]]);
+  assert.deepEqual(dots.splice(0), [['#4ade80', 141, 7.5], ['#4ade80', 241, 7.5]]);
+
+  now += 2.5 * minute;
+  const afterSell = flowTapeWidget.buildProfile([...current, trade('SELL', 1, now)], trackWidget, trackOptions).rows;
+  trackPlot.update(afterSell, { ...geometry, net: false, minContracts: 5 });
+  assert.deepEqual(draw(), [['#f97316', 100, 30], ['#f97316', 60, 70]]);
+  assert.deepEqual(dots, [['#4ade80', 241, 7.5]]);
   trackPlot.destroy();
 });

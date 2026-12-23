@@ -309,7 +309,7 @@ function createProfileView(host) {
       previousMode = display;
       if (minutesChanged) previousMinutes = lookbackMinutes;
       drawing.update(rows, {
-        net: display === 'net', track: display === 'track', scale: maxVolume,
+        net: display === 'net', scale: maxVolume,
         spotPosition: position, minContracts: lookbackMinContracts
       });
       tooltip.update(previousMinutes, display, orderChanged);

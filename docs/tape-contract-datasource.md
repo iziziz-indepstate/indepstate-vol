@@ -214,7 +214,7 @@ Use **NET** to plot only BUY minus SELL for each Call and Put at each strike. Po
 
 In live **NET**, green, yellow, and red dots show the bar values from 10, 20, and 30 minutes ago by default. Clear **Lookback (min)** to hide all historical dots, or set a color's interval to **0** to hide just that color. Active intervals range from 1 to 60 minutes. **Min contracts** sets the minimum absolute net balance for each historical dot and defaults to **10**. The threshold applies separately to Calls and Puts at each strike and lookback. Set it to **0** to remove the minimum. A strike can stay visible at zero current balance while it has a qualifying historical dot.
 
-Live **Track** uses the same lookback settings and shows a dot at the end of each historical bar that meets the minimum. For example, an earlier sell bar of 20 and buy bar of 80 produce dots at −20 and +80.
+Live **Track** uses the same lookback settings and shows a dot at the end of each historical bar that meets the minimum. For example, an earlier sell bar of 20 and buy bar of 80 produce dots at −20 and +80. **Decay** runs independently on each side. A buy restores the brightness of the right bar, and a sell restores the brightness of the left bar. The opposite bar keeps fading even as its volume shrinks.
 
 Hover over the strike row to see the current Call and Put net contracts alongside the values for each active interval, including values below the dot threshold and known zeros. The tooltip shows `—` when history is unavailable in the current session.
 

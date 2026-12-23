@@ -97,7 +97,6 @@ export function createFlowTapePlot(canvas) {
   let font;
   let rows = [];
   let netMode = false;
-  let trackMode = false;
   let lookbackMinContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS;
   let maxVolume = 0;
   let spot = null;
@@ -176,7 +175,7 @@ export function createFlowTapePlot(canvas) {
           if (decayMinutes > 0) {
             const buyTime = volume.buyTimeMs ?? -Infinity;
             const sellTime = volume.sellTimeMs ?? -Infinity;
-            const lastTrade = netMode || trackMode ? Math.max(buyTime, sellTime) : side === 'buy' ? buyTime : sellTime;
+            const lastTrade = netMode ? Math.max(buyTime, sellTime) : side === 'buy' ? buyTime : sellTime;
             if (Number.isFinite(lastTrade)) {
               const ageMinutes = Math.max(0, now - lastTrade) / 60_000;
               const progress = Math.min(1, ageMinutes / decayMinutes);
@@ -244,10 +243,9 @@ export function createFlowTapePlot(canvas) {
       font = style.fontFamily || 'sans-serif';
       schedule();
     },
-    update(nextRows, { net, track = false, scale, spotPosition, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS }) {
+    update(nextRows, { net, scale, spotPosition, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS }) {
       rows = nextRows;
       netMode = net;
-      trackMode = track;
       lookbackMinContracts = minContracts;
       maxVolume = scale;
       spot = spotPosition;
