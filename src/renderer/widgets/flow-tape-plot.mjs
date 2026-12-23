@@ -26,12 +26,13 @@ export function tapeBarVolume(volume, side, netMode) {
   return Math.max(0, (volume?.net ?? 0) * (side === 'sell' ? -1 : 1));
 }
 
-export function tapeBarDetail(row, type, side, netMode) {
+export function tapeBarDetail(row, type, side, netMode, trackMode) {
   const volume = row[type.key];
   const total = tapeBarVolume(volume, side, netMode);
   if (!total) return '';
   const net = formatNet(volume.net);
   if (netMode) return `${type.label} NET ${net} contracts`;
+  if (trackMode) return `${type.label} ${side.toUpperCase()} ${formatContracts(total)} contracts`;
   return `${type.label} ${side.toUpperCase()} ${formatContracts(total)} contracts · Matched ${formatContracts(volume.matched)} · Net ${net}`;
 }
 
@@ -48,21 +49,27 @@ function showsTapeDot(value, minContracts) {
   return value != null && Math.abs(value) >= minContracts;
 }
 
-export function tapeNetScale(rows, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS) {
-  let max = 0;
+function tapeDotValues(value) {
+  return Array.isArray(value) ? value.filter(Boolean) : [value];
+}
+
+export function tapeHistoryScale(rows, minContracts, netMode, max = 0) {
   for (const { call, put, history } of rows) {
-    max = Math.max(max, Math.abs(call?.net ?? 0), Math.abs(put?.net ?? 0));
+    if (netMode) max = Math.max(max, Math.abs(call?.net ?? 0), Math.abs(put?.net ?? 0));
     for (const entry of history ?? []) {
-      if (showsTapeDot(entry?.call, minContracts)) max = Math.max(max, Math.abs(entry.call));
-      if (showsTapeDot(entry?.put, minContracts)) max = Math.max(max, Math.abs(entry.put));
+      for (const { key } of optionTypes) {
+        for (const value of tapeDotValues(entry?.[key])) {
+          if (showsTapeDot(value, minContracts)) max = Math.max(max, Math.abs(value));
+        }
+      }
     }
   }
   return max;
 }
 
 export function hasTapeDots(history, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS) {
-  return history?.some((entry) =>
-    (entry?.call && showsTapeDot(entry.call, minContracts)) || (entry?.put && showsTapeDot(entry.put, minContracts))) ?? false;
+  return history?.some((entry) => optionTypes.some(({ key }) =>
+    tapeDotValues(entry?.[key]).some((value) => value && showsTapeDot(value, minContracts)))) ?? false;
 }
 
 function matchedPattern(context) {
@@ -90,6 +97,7 @@ export function createFlowTapePlot(canvas) {
   let font;
   let rows = [];
   let netMode = false;
+  let trackMode = false;
   let lookbackMinContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS;
   let maxVolume = 0;
   let spot = null;
@@ -168,7 +176,7 @@ export function createFlowTapePlot(canvas) {
           if (decayMinutes > 0) {
             const buyTime = volume.buyTimeMs ?? -Infinity;
             const sellTime = volume.sellTimeMs ?? -Infinity;
-            const lastTrade = netMode ? Math.max(buyTime, sellTime) : side === 'buy' ? buyTime : sellTime;
+            const lastTrade = netMode || trackMode ? Math.max(buyTime, sellTime) : side === 'buy' ? buyTime : sellTime;
             if (Number.isFinite(lastTrade)) {
               const ageMinutes = Math.max(0, now - lastTrade) / 60_000;
               const progress = Math.min(1, ageMinutes / decayMinutes);
@@ -200,14 +208,15 @@ export function createFlowTapePlot(canvas) {
         }
         if (!showDots) continue;
         for (const [age, past] of row.history.entries()) {
-          const value = past?.[type.key];
-          if (!showsTapeDot(value, lookbackMinContracts)) continue;
-          context.fillStyle = dotColors[FLOW_TAPE_DOTS[age].color];
-          context.strokeStyle = background;
-          context.beginPath();
-          context.arc(center + value * scale, y, dotSize, 0, 2 * Math.PI);
-          context.fill();
-          context.stroke();
+          for (const value of tapeDotValues(past?.[type.key])) {
+            if (!showsTapeDot(value, lookbackMinContracts)) continue;
+            context.fillStyle = dotColors[FLOW_TAPE_DOTS[age].color];
+            context.strokeStyle = background;
+            context.beginPath();
+            context.arc(center + value * scale, y, dotSize, 0, 2 * Math.PI);
+            context.fill();
+            context.stroke();
+          }
         }
       }
     }
@@ -235,9 +244,10 @@ export function createFlowTapePlot(canvas) {
       font = style.fontFamily || 'sans-serif';
       schedule();
     },
-    update(nextRows, { net, scale, spotPosition, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS }) {
+    update(nextRows, { net, track = false, scale, spotPosition, minContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS }) {
       rows = nextRows;
       netMode = net;
+      trackMode = track;
       lookbackMinContracts = minContracts;
       maxVolume = scale;
       spot = spotPosition;

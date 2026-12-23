@@ -12,17 +12,19 @@ test('Flow Tape decay defaults to five minutes and zero disables it', () => {
   assert.equal(shouldRefreshOnWidgetParamChange(param), true);
 });
 
-test('Flow Tape fades individual Gross bars and uses the latest side for NET', (t) => {
+test('Flow Tape draws mode-specific bars, decay and historical dots', (t) => {
   const minute = 60_000;
   const start = 10 * minute;
   let now = start;
   t.mock.method(Date, 'now', () => now);
   const bars = [];
+  const dots = [];
   const noop = () => {};
   const paint = {
     globalAlpha: 1,
     setTransform: noop, clearRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop,
-    fillText: noop,
+    fillText: noop, fill: noop,
+    arc(x, y) { dots.push([this.fillStyle, x, y]); },
     createPattern: () => 'hatch',
     fillRect(_x, _y, width) { bars.push([this.fillStyle, this.globalAlpha, width]); }
   };
@@ -78,4 +80,18 @@ test('Flow Tape fades individual Gross bars and uses the latest side for NET', (
   assert.ok(timer);
   plot.destroy();
   assert.equal(timer, undefined);
+
+  const trackRows = [{
+    strike: 6000, call: { buy: 8, sell: 2, matched: 0 },
+    history: [{ call: [-2, 8], put: [0, 0] }]
+  }];
+  const trackPlot = createFlowTapePlot(paint.canvas);
+  trackPlot.resize(306, 30);
+  trackPlot.update(trackRows, { ...geometry, net: false, track: true, minContracts: 2 });
+  assert.deepEqual(draw(), [['#f97316', 100, 20], ['#f97316', 100, 80]]);
+  assert.deepEqual(dots.splice(0), [['#4ade80', 161, 7.5], ['#4ade80', 261, 7.5]]);
+  trackPlot.update(trackRows, { ...geometry, net: false, track: true, minContracts: 3 });
+  draw();
+  assert.deepEqual(dots, [['#4ade80', 261, 7.5]]);
+  trackPlot.destroy();
 });

@@ -207,6 +207,15 @@ test('Flow. Tape uses the selected archive range and keeps Call and Put balances
     { label: 'Call NET', data: [null, 80] },
     { label: 'Put NET', data: [-15, -60] }
   ]);
+  const trackWidget = { config: { flowTapeDisplay: 'track' } };
+  const track = prepareFlowTapeChart(definition.buildProfile([...history].reverse(), trackWidget));
+  assert.deepEqual(track.data.datasets.map(({ label, data }) => ({ label, data })), [
+    { label: 'Call SELL', data: [null, -40] },
+    { label: 'Call BUY', data: [null, 80] },
+    { label: 'Put SELL', data: [-15, -60] },
+    { label: 'Put BUY', data: [0, 0] }
+  ]);
+  assert.equal(track.rows[1].history, undefined);
   const buy = { strike: 7020, call_put: 'CALL', size_contracts: 120, aggressor_buy_sell: 'BUY' };
   const sell = { ...buy, aggressor_buy_sell: 'SELL' };
   const balanced = prepareFlowTapeChart(definition.buildProfile([{ provider: 'tape-contract', tape: { records: [buy, sell] } }], netWidget));

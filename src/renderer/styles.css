@@ -1706,7 +1706,7 @@ select option {
   gap: 5px;
 }
 
-.widget-card-flow-tape:not(:has(select[data-widget-param-name="flowTapeDisplay"] option[value="net"]:checked)) .flow-tape-lookbacks {
+.widget-card-flow-tape:not(:has(select[data-widget-param-name="flowTapeDisplay"] option:is([value="net"], [value="track"]):checked)) .flow-tape-lookbacks {
   display: none;
 }
 

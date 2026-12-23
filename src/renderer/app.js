@@ -33,7 +33,7 @@ import {
 } from '../shared/mcp-runtime-store.mjs';
 import { trimSnapshotForWidgets } from '../shared/snapshot-trim.mjs';
 import {
-  createFlowTapeHistory, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts
+  createFlowTapeHistory, flowTapeHistoryEnabled, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts
 } from '../shared/flow-tape-history.mjs';
 import { createFlowTapeProfileClient } from './widgets/flow-tape-profile-client.mjs';
 import { captureGammaAnchor } from '../shared/gamma-flow-calculations.mjs';
@@ -1956,8 +1956,7 @@ async function refreshChartEntry(entry, context = createWidgetRefreshContext(act
     const config = widget.config ?? {};
     chart.setDecayMinutes(source?.providerKey === 'tape-contract' ? normalizeFlowTapeDecayMinutes(config.flowTapeDecayMinutes) : 0);
     const minutes = flowTapeLookbackMinutes(config);
-    const lookbacks = source?.providerKey === 'tape-contract' && config.flowTapeDisplay === 'net'
-      && config.flowTapeLookbackEnabled !== false
+    const lookbacks = source?.providerKey === 'tape-contract' && flowTapeHistoryEnabled(config)
       ? (flowTapeHistoryBySource.get(source.id)?.lookbacks(now, minutes) ?? [])
       : null;
     const viewKey = JSON.stringify([source?.id, config.flowTapeDisplay, config.flowTapeZeroDte,

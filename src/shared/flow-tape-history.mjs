@@ -7,6 +7,14 @@ export const FLOW_TAPE_MAX_LOOKBACK_MINUTES = 60;
 export const FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS = 10;
 export const FLOW_TAPE_DEFAULT_DECAY_MINUTES = 5;
 
+export function normalizeFlowTapeDisplay(value) {
+  return value === 'net' || value === 'track' ? value : 'gross';
+}
+
+export function flowTapeHistoryEnabled(config) {
+  return normalizeFlowTapeDisplay(config?.flowTapeDisplay) !== 'gross' && config?.flowTapeLookbackEnabled !== false;
+}
+
 export function normalizeFlowTapeLookbackMinContracts(value, fallback = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS) {
   if (typeof value !== 'number' && (typeof value !== 'string' || value.trim() === '')) return fallback;
   const contracts = Number(value);

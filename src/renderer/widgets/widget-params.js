@@ -5,7 +5,7 @@ import {
   FLOW_DELTA_CUSTOM_RANGE, normalizeFlowDeltaStrikeFilter, parseFlowDeltaRange
 } from '../../shared/flow-delta-series.mjs';
 import {
-  FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeLookbackMinContracts, normalizeFlowTapeMinutes
+  FLOW_TAPE_DOTS, normalizeFlowTapeDecayMinutes, normalizeFlowTapeDisplay, normalizeFlowTapeLookbackMinContracts, normalizeFlowTapeMinutes
 } from '../../shared/flow-tape-history.mjs';
 
 export { collectExpiryPlaceholderKeys } from '../../shared/expiry-placeholders.mjs';
@@ -118,7 +118,7 @@ export function normalizeWidgetParamValue(paramName, rawValue, currentValue, opt
     case WIDGET_PARAM_NAMES.FLOW_CENTROID_PROJECTION:
       return normalizeFlowCentroidProjection(str);
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY:
-      return str === 'net' ? 'net' : 'gross';
+      return normalizeFlowTapeDisplay(str);
     case WIDGET_PARAM_NAMES.FLOW_TAPE_DECAY_MINUTES:
       return normalizeFlowTapeDecayMinutes(str, normalizeFlowTapeDecayMinutes(currentValue));
     case WIDGET_PARAM_NAMES.FLOW_TAPE_LOOKBACK_MIN_CONTRACTS:

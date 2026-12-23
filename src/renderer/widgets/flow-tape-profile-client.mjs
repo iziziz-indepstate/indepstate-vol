@@ -1,4 +1,4 @@
-import { flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
+import { flowTapeHistoryEnabled, flowTapeLookbackMinutes } from '../../shared/flow-tape-history.mjs';
 
 const recordsPerMessage = 1024;
 const snapshotsPerMessage = 128;
@@ -8,14 +8,14 @@ function projectTrade(trade, historical, analytics) {
   if (!trade) return null;
   const { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration, executionTimeMs } = trade;
   const projected = { _dedupeKey, strike, size_contracts, call_put, aggressor_buy_sell, expiration, executionTimeMs };
-  if (historical || analytics) {
+  if (historical || analytics || !Number.isFinite(executionTimeMs)) {
     const { executionDate, executed_at, timestamp } = trade;
     Object.assign(projected, { executionDate, executed_at, timestamp });
   }
   if (analytics) {
     const { underlying, underlying_price, condition_flag, flowDelta } = trade;
     Object.assign(projected, { underlying, underlying_price, condition_flag, flowDelta });
-  } else if (historical && trade.flowDelta) {
+  } else if ((historical || !Number.isFinite(executionTimeMs)) && trade.flowDelta) {
     const { ms, date } = trade.flowDelta;
     projected.flowDelta = { ms, date };
   }
@@ -92,7 +92,7 @@ export function createFlowTapeProfileClient({ analytics = false } = {}) {
 
     const current = describeWindow(history);
     const minutes = flowTapeLookbackMinutes(config);
-    const lookbacks = config.flowTapeDisplay === 'net' && config.flowTapeLookbackEnabled !== false
+    const lookbacks = flowTapeHistoryEnabled(config)
       ? options.lookbacks?.map((view, index) => {
         if (!view || !minutes[index]) return null;
         return { time: view.time, history: describeWindow(view.history) };

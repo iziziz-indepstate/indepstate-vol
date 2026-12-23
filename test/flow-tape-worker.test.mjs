@@ -82,6 +82,17 @@ test('Flow Tape worker retains snapshots, reads lookbacks and uploads only the n
   assert.equal(sent.filter((kind) => kind === 'snapshot').length, 1);
   assert.equal(sent.filter((kind) => kind === 'records').length, 1);
 
+  const trackConfig = { flowTapeDisplay: 'track' };
+  const trackWindow = [snapshot([
+    { ...trade, size_contracts: 20, aggressor_buy_sell: 'SELL', executed_at: new Date(now).toISOString() },
+    { ...trade, size_contracts: 100, executionTimeMs: now - 60_000 }
+  ])];
+  const trackOptions = { now, lookbacks: [{ time: now - 600_000, history: trackWindow }] };
+  const tracked = await client.build(trackWindow, trackConfig, trackOptions, signal());
+  assert.deepEqual(tracked.rows[0].history[0].call, [-20, 80]);
+  assert.deepEqual(tracked, finishFlowTapeCalculation(
+    calculateFlowTapeWidgetProfile(trackWindow, { config: trackConfig }, trackOptions)));
+
   const analytics = createFlowTapeProfileClient({ analytics: true });
   t.after(() => analytics.destroy());
   const batch = [snapshot([

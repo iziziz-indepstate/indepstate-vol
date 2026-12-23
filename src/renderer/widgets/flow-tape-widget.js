@@ -5,39 +5,49 @@ import {
 import { createFlowTapeProfileClient } from './flow-tape-profile-client.mjs';
 
 import {
-  createFlowTapePlot, formatContracts, formatNet, hasTapeDots, optionTypes, sides, tapeBarDetail, tapeNetScale, tapeSpotPosition
+  createFlowTapePlot, formatContracts, formatNet, hasTapeDots, optionTypes, sides, tapeBarDetail, tapeHistoryScale, tapeSpotPosition
 } from './flow-tape-plot.mjs';
 
 const spotPrice = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function currentDetails(row, netMode) {
-  return optionTypes.flatMap((type) => sides.map((side) => tapeBarDetail(row, type, side, netMode))).filter(Boolean);
+function currentDetails(row, display) {
+  return optionTypes.flatMap((type) => sides.map((side) =>
+    tapeBarDetail(row, type, side, display === 'net', display === 'track'))).filter(Boolean);
 }
 
-function currentTooltip(row, netMode, bar) {
-  const details = bar == null ? currentDetails(row, netMode)
-    : [tapeBarDetail(row, optionTypes[Math.floor(bar / sides.length)], sides[bar % sides.length], netMode)];
+function currentTooltip(row, display, bar) {
+  const details = bar == null ? currentDetails(row, display) : [
+    tapeBarDetail(row, optionTypes[Math.floor(bar / sides.length)], sides[bar % sides.length], display === 'net', display === 'track')
+  ];
   return `<strong>${formatContracts(row.strike)}</strong>${details.map((detail) => `<div>${detail}</div>`).join('')}`;
 }
 
-function historicalTooltip({ strike, call, put, history }, lookbackMinutes) {
+function currentVolume(volume, display) {
+  return display === 'track' ? [-(volume?.sell ?? 0), volume?.buy ?? 0] : volume?.net ?? 0;
+}
+
+function formatHistoryVolume(value) {
+  return Array.isArray(value) ? value.map(formatNet).join(' / ') : formatNet(value);
+}
+
+function historicalTooltip({ strike, call, put, history }, lookbackMinutes, display) {
   const values = history.map((entry, index) => {
     const minutes = lookbackMinutes[index];
     if (minutes === 0) return '';
     return `<tr><th scope="row"><i class="flow-tape-swatch flow-tape-age-${FLOW_TAPE_DOTS[index].color}"></i>${minutes}m ago</th>
-      <td>${formatNet(entry?.call)}</td><td>${formatNet(entry?.put)}</td></tr>`;
+      <td>${formatHistoryVolume(entry?.call)}</td><td>${formatHistoryVolume(entry?.put)}</td></tr>`;
   }).join('');
   return `<strong>${formatContracts(strike)}</strong>
     <table><thead><tr><td></td><th scope="col">Call</th><th scope="col">Put</th></tr></thead>
-      <tbody><tr><th scope="row">Now</th><td>${formatNet(call?.net ?? 0)}</td><td>${formatNet(put?.net ?? 0)}</td></tr>
+      <tbody><tr><th scope="row">Now</th><td>${formatHistoryVolume(currentVolume(call, display))}</td><td>${formatHistoryVolume(currentVolume(put, display))}</td></tr>
       ${values}</tbody></table>`;
 }
 
-function rowLabel(row, netMode, lookbackMinutes) {
+function rowLabel(row, display, lookbackMinutes) {
   const { strike, call, put, history } = row;
-  if (!history) return [`Strike ${formatContracts(strike)}`, ...currentDetails(row, netMode)].join('. ');
-  const label = (name, value) => `${name} ${value == null ? 'unavailable' : formatNet(value)}`;
-  return [`Strike ${formatContracts(strike)}. Current ${label('Call', call?.net ?? 0)}, ${label('Put', put?.net ?? 0)}`,
+  if (!history) return [`Strike ${formatContracts(strike)}`, ...currentDetails(row, display)].join('. ');
+  const label = (name, value) => `${name} ${value == null ? 'unavailable' : formatHistoryVolume(value)}`;
+  return [`Strike ${formatContracts(strike)}. Current ${label('Call', currentVolume(call, display))}, ${label('Put', currentVolume(put, display))}`,
     ...history.flatMap((entry, index) => {
       const minutes = lookbackMinutes[index];
       return minutes === 0 ? [] : [`${minutes} minutes ago: ${label('Call', entry?.call)}, ${label('Put', entry?.put)}`];
@@ -68,8 +78,8 @@ function bindTooltip(host, rowData, hitBar) {
   let shownData;
   let shownMinutes;
   let shownBar;
-  let shownNetMode;
-  let netMode;
+  let shownDisplay;
+  let display;
 
   function dismiss() {
     target = null;
@@ -88,8 +98,8 @@ function bindTooltip(host, rowData, hitBar) {
     const bar = !data.history && pointer ? hitBar(row, pointer) : null;
     if (bar === -1) return dismiss();
     let changed = false;
-    if (shownData !== data || shownMinutes !== lookbackMinutes || shownBar !== bar || shownNetMode !== netMode) {
-      const next = data.history ? historicalTooltip(data, lookbackMinutes) : currentTooltip(data, netMode, bar);
+    if (shownData !== data || shownMinutes !== lookbackMinutes || shownBar !== bar || shownDisplay !== display) {
+      const next = data.history ? historicalTooltip(data, lookbackMinutes, display) : currentTooltip(data, display, bar);
       changed = next !== content;
       if (changed) {
         tooltip.innerHTML = next;
@@ -98,7 +108,7 @@ function bindTooltip(host, rowData, hitBar) {
       shownData = data;
       shownMinutes = lookbackMinutes;
       shownBar = bar;
-      shownNetMode = netMode;
+      shownDisplay = display;
     }
     if (!visible) tooltip.showPopover();
     if (!visible || changed) {
@@ -176,9 +186,9 @@ function bindTooltip(host, rowData, hitBar) {
   document.addEventListener('visibilitychange', dismiss, options);
 
   return {
-    update(minutes, net, layoutChanged) {
+    update(minutes, nextDisplay, layoutChanged) {
       lookbackMinutes = minutes;
-      netMode = net;
+      display = nextDisplay;
       if (!target) return;
       if ((layoutChanged && target.pointer) || !host.contains(target.row) || !rowData(target.row)) dismiss();
       else schedule();
@@ -191,6 +201,11 @@ function bindTooltip(host, rowData, hitBar) {
   };
 }
 
+function sameHistoryVolume(first, second) {
+  return first === second || (Array.isArray(first) && Array.isArray(second)
+    && first[0] === second[0] && first[1] === second[1]);
+}
+
 function sameRow(previous, row) {
   if (!previous) return false;
   for (const type of optionTypes) {
@@ -198,7 +213,8 @@ function sameRow(previous, row) {
   }
   if (previous.history === row.history) return true;
   return row.history && previous.history?.length === row.history.length
-    && row.history.every((entry, index) => entry?.call === previous.history[index]?.call && entry?.put === previous.history[index]?.put);
+    && row.history.every((entry, index) => sameHistoryVolume(entry?.call, previous.history[index]?.call)
+      && sameHistoryVolume(entry?.put, previous.history[index]?.put));
 }
 
 function createProfileView(host) {
@@ -242,7 +258,7 @@ function createProfileView(host) {
 
   return {
     setDecayMinutes: drawing.setDecayMinutes,
-    update(nextRows, { legend, netMode, lookbackMinutes, lookbackMinContracts, maxVolume, position, emptyText }) {
+    update(nextRows, { legend, display, lookbackMinutes, lookbackMinContracts, maxVolume, position, emptyText }) {
       const hasRows = nextRows.length > 0;
       if (legend !== previousHeader || hasRows !== (rows.length > 0)) {
         header.innerHTML = legend;
@@ -280,8 +296,8 @@ function createProfileView(host) {
         }
         entry.index = index;
         const { node, data } = entry;
-        if (previousMode !== netMode || !sameRow(data, row) || (row.history && minutesChanged)) {
-          node.setAttribute('aria-label', rowLabel(row, netMode, lookbackMinutes));
+        if (previousMode !== display || !sameRow(data, row) || (row.history && minutesChanged)) {
+          node.setAttribute('aria-label', rowLabel(row, display, lookbackMinutes));
           entry.data = row;
         }
         if (orderChanged) {
@@ -290,10 +306,13 @@ function createProfileView(host) {
         }
       }
       rows = nextRows;
-      previousMode = netMode;
+      previousMode = display;
       if (minutesChanged) previousMinutes = lookbackMinutes;
-      drawing.update(rows, { net: netMode, scale: maxVolume, spotPosition: position, minContracts: lookbackMinContracts });
-      tooltip.update(previousMinutes, netMode, orderChanged);
+      drawing.update(rows, {
+        net: display === 'net', track: display === 'track', scale: maxVolume,
+        spotPosition: position, minContracts: lookbackMinContracts
+      });
+      tooltip.update(previousMinutes, display, orderChanged);
     },
     destroy() {
       observer.disconnect();
@@ -304,10 +323,13 @@ function createProfileView(host) {
 }
 
 export function prepareFlowTapeChart(profile) {
-  const { rows: profileRows, maxVolume: grossMax, netMode, spot, lookbackMinutes = flowTapeLookbackMinutes(),
+  const { rows: profileRows, maxVolume: profileMax, netMode, trackMode, spot, lookbackMinutes = flowTapeLookbackMinutes(),
     lookbackMinContracts = FLOW_TAPE_DEFAULT_LOOKBACK_MIN_CONTRACTS } = profile;
-  const rows = netMode ? profileRows.filter(({ call, put, history }) =>
-    call?.net || put?.net || hasTapeDots(history, lookbackMinContracts)) : profileRows;
+  const display = trackMode ? 'track' : netMode ? 'net' : 'gross';
+  const rows = display === 'gross' ? profileRows : profileRows.filter(({ call, put, history }) => {
+    const hasCurrentBars = netMode ? call?.net || put?.net : call || put;
+    return hasCurrentBars || hasTapeDots(history, lookbackMinContracts);
+  });
   const fields = netMode ? ['net'] : sides;
   const data = {
     labels: rows.map(({ strike }) => String(strike)),
@@ -318,8 +340,9 @@ export function prepareFlowTapeChart(profile) {
       pointMeta: rows.map((row) => row[key])
     })))
   };
-  const emptyText = `${profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.`;
-  return { rows, netMode, maxVolume: netMode ? tapeNetScale(rows, lookbackMinContracts) : grossMax,
+  const emptyText = `${netMode && profileRows.length ? 'No net volume' : 'No tape trades'} in the selected range.`;
+  const maxVolume = display === 'gross' ? profileMax : tapeHistoryScale(rows, lookbackMinContracts, netMode, netMode ? 0 : profileMax);
+  return { rows, netMode, display, maxVolume,
     position: tapeSpotPosition(rows, spot), lookbackMinutes, lookbackMinContracts, data, emptyText };
 }
 
@@ -348,7 +371,7 @@ function createChart(host) {
     update(profileData) {
       if (profileData === lastProfile) return;
       lastProfile = profileData;
-      const { rows, netMode, maxVolume, position, lookbackMinutes, lookbackMinContracts, data, emptyText } = prepareFlowTapeChart(profileData);
+      const { rows, display, maxVolume, position, lookbackMinutes, lookbackMinContracts, data, emptyText } = prepareFlowTapeChart(profileData);
       this.data = data;
       const { spot } = profileData;
 
@@ -358,9 +381,9 @@ function createChart(host) {
         return minutes === 0 ? '' : `<span><i class="flow-tape-swatch flow-tape-age-${color}"></i>${minutes}m</span>`;
       }).join('')}</span>` : '';
       const legend = rows.length ? `
-        <div class="flow-tape-legend"><span>${netMode ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${netMode ? '' : '<span class="flow-tape-legend-matched">Matched</span>'}${price}${ages}</div>
+        <div class="flow-tape-legend"><span>${display === 'net' ? 'Net contracts' : 'Contracts'}</span><span class="flow-tape-call">Call</span><span class="flow-tape-put">Put</span>${display === 'gross' ? '<span class="flow-tape-legend-matched">Matched</span>' : ''}${price}${ages}</div>
         <div class="flow-tape-axis"><span>Strike</span><span>SELL</span><span>BUY</span></div>` : price;
-      view.update(rows, { legend, netMode, lookbackMinutes, lookbackMinContracts, maxVolume, position, emptyText });
+      view.update(rows, { legend, display, lookbackMinutes, lookbackMinContracts, maxVolume, position, emptyText });
     },
     destroy() {
       worker?.destroy();

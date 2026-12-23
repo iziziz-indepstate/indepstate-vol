@@ -4,7 +4,7 @@ import { createFlowTapeHistory, flowTapeLookbackMinutes } from '../src/shared/fl
 import { buildFlowTapeProfile } from '../src/shared/flow-tape-profile.mjs';
 import { flowTapeWidget, prepareFlowTapeChart } from '../src/renderer/widgets/flow-tape-widget.js';
 import { hasTapeDots, tapeBarVolume } from '../src/renderer/widgets/flow-tape-plot.mjs';
-import { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange } from '../src/renderer/widgets/widget-params.js';
+import { normalizeWidgetParamValue, shouldRefreshOnWidgetParamChange, WIDGET_PARAM_NAMES } from '../src/renderer/widgets/widget-params.js';
 
 const start = Date.parse('2026-12-15T15:00:00Z');
 const minute = 60_000;
@@ -55,6 +55,43 @@ test('live NET keeps historical strikes, separates zero from unavailable, and sc
   assert.equal(tapeBarVolume(chart.rows[0].call, 'buy', true), 425);
   assert.equal(Object.hasOwn(flowTapeWidget.buildProfile(current, { config }).rows[0], 'history'), false);
   assert.equal(Object.hasOwn(flowTapeWidget.buildProfile(current, { config: {} }, { lookbacks: [] }).rows[0], 'history'), false);
+});
+
+test('Track replays by execution time and keeps sides separate across strikes and option types', () => {
+  const first = snapshot(7000, 'BUY', 100);
+  first.tape.records[0].executionTimeMs = start;
+  const second = snapshot(7000, 'SELL', 20);
+  second.tape.records[0].executed_at = new Date(start + minute).toISOString();
+  const third = snapshot(7000, 'BUY', 10);
+  third.tape.records[0].executionTimeMs = start + 2 * minute;
+  const past = [second, first, snapshot(6950, 'SELL', 9, 'PUT')];
+  const current = [third, ...past.slice(0, 2), snapshot(7000, 'SELL', 120, 'PUT'),
+    snapshot(7100, 'BUY', 100), snapshot(7100, 'SELL', 120)];
+  const widget = { config: { flowTapeDisplay: 'track', flowTapeLookbackMinContracts: 9 } };
+  const options = { lookbacks: [{ time: start + 2 * minute, history: past }] };
+  const build = () => flowTapeWidget.buildProfile(current, widget, options);
+  const amounts = (volume) => [volume.sell, volume.buy];
+  assert.equal(normalizeWidgetParamValue(WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY, 'track'), 'track');
+
+  const profile = build();
+  assert.deepEqual(amounts(profile.rows[0].call), [120, 0]);
+  assert.deepEqual(amounts(profile.rows[1].call), [10, 90]);
+  assert.deepEqual(amounts(profile.rows[1].put), [120, 0]);
+  assert.deepEqual(profile.rows[1].history[0], { call: [-20, 80], put: [0, 0] });
+  assert.deepEqual(prepareFlowTapeChart(profile).data.labels, ['7100', '7000', '6950']);
+
+  widget.config.flowTapeLookbackMinContracts = 10;
+  assert.deepEqual(prepareFlowTapeChart(build()).data.labels, ['7100', '7000']);
+  const pastOnly = prepareFlowTapeChart(flowTapeWidget.buildProfile([], widget, options));
+  assert.deepEqual(pastOnly.data.labels, ['7000']);
+  assert.equal(pastOnly.maxVolume, 80);
+
+  widget.config.flowTapeDisplay = 'net';
+  assert.equal(build().rows[1].call.net, 90);
+  widget.config.flowTapeDisplay = 'gross';
+  assert.deepEqual(amounts(build().rows[1].call), [20, 110]);
+  widget.config.flowTapeDisplay = 'track';
+  assert.deepEqual(amounts(build().rows[1].call), [10, 90]);
 });
 
 test('lookback minimum filters signed NET dots without changing current bars or historical values', () => {

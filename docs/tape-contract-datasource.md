@@ -210,7 +210,11 @@ Tooltips and runtime chart data include the same per-point metadata as `Flow. TI
 
 Use **NET** to plot only BUY minus SELL for each Call and Put at each strike. Positive balances extend right and negative balances extend left. A zero balance has no bar. **Gross** shows both sides and their overlap.
 
+**Track** processes trades in execution order for each Call and Put at each strike. Each trade adds its full size to its own bar and reduces the opposite bar by the same amount, down to zero. A buy of 100 followed by a sell of 20 leaves 80 on the right and 20 on the left. A subsequent buy of 10 leaves 90 on the right and 10 on the left.
+
 In live **NET**, green, yellow, and red dots show the bar values from 10, 20, and 30 minutes ago by default. Clear **Lookback (min)** to hide all historical dots, or set a color's interval to **0** to hide just that color. Active intervals range from 1 to 60 minutes. **Min contracts** sets the minimum absolute net balance for each historical dot and defaults to **10**. The threshold applies separately to Calls and Puts at each strike and lookback. Set it to **0** to remove the minimum. A strike can stay visible at zero current balance while it has a qualifying historical dot.
+
+Live **Track** uses the same lookback settings and shows a dot at the end of each historical bar that meets the minimum. For example, an earlier sell bar of 20 and buy bar of 80 produce dots at −20 and +80.
 
 Hover over the strike row to see the current Call and Put net contracts alongside the values for each active interval, including values below the dot threshold and known zeros. The tooltip shows `—` when history is unavailable in the current session.
 

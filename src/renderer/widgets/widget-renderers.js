@@ -3,7 +3,7 @@ import { parseOptionFlowStrikeWindow } from '../../shared/option-flow-strike-win
 import { normalizeFlowCentroidProjection } from '../../shared/flow-centroid-series.mjs';
 import {
   FLOW_TAPE_DOTS, FLOW_TAPE_MAX_LOOKBACK_MINUTES, flowTapeLookbackMinutes, normalizeFlowTapeDecayMinutes,
-  normalizeFlowTapeLookbackMinContracts
+  normalizeFlowTapeDisplay, normalizeFlowTapeLookbackMinContracts
 } from '../../shared/flow-tape-history.mjs';
 import { createWidgetExtensionControlsHtml } from '../widget-extensions.js';
 import { gammaFlowControls } from './gamma-flow-controls.js';
@@ -183,8 +183,9 @@ export function createWidgetCard(widget, definition, options = {}) {
         ${controlsConfig.gammaFlow ? gammaFlowControls(widget, controlsConfig.gammaAnalysis, options.archive) : ''}
         ${controlsConfig.flowTape ? `<label class="widget-control">View
           <select data-widget-param-widget-id="${widget.id}" data-widget-param-name="${WIDGET_PARAM_NAMES.FLOW_TAPE_DISPLAY}">
-            <option value="gross" ${widget.config?.flowTapeDisplay !== 'net' ? 'selected' : ''}>Gross</option>
+            <option value="gross" ${normalizeFlowTapeDisplay(widget.config?.flowTapeDisplay) === 'gross' ? 'selected' : ''}>Gross</option>
             <option value="net" ${widget.config?.flowTapeDisplay === 'net' ? 'selected' : ''}>NET</option>
+            <option value="track" ${widget.config?.flowTapeDisplay === 'track' ? 'selected' : ''}>Track</option>
           </select>
         </label>
         <label class="widget-control widget-control-checkbox">
